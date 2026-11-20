@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "postinstall": "node scripts/sync-media-assets.mjs",
+    "prebuild": "node scripts/sync-media-assets.mjs",
+    "media:assets": "node scripts/sync-media-assets.mjs",
     "dev": "next dev --hostname 0.0.0.0",
     "build": "next build",
     "start": "next start --hostname 0.0.0.0",
@@ -17,14 +20,16 @@
     "format": "prettier --write src tests scripts *.ts *.json README.md task.md"
   },
   "dependencies": {
-    "@clerk/shared": "4.48.1",
     "@clerk/nextjs": "7.10.5",
+    "@clerk/shared": "4.48.1",
+    "@mediapipe/tasks-vision": "1.2.3",
     "@vercel/blob": "2.9.0",
     "lucide-react": "1.77.0",
     "mongodb": "7.9.1",
     "next": "16.4.6",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "stripe": "23.2.0",
     "zod": "4.6.7"
   },
   "devDependencies": {

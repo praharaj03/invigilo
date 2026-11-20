@@ -29,6 +29,7 @@ import {
 } from "@/lib/types";
 import { useApp } from "./providers";
 import { Badge, Logo, Modal, Spinner } from "./ui";
+import { CameraMonitor } from "./camera-monitor";
 function shuffled<T>(values: T[], seed: string) {
   const list = [...values];
   let n = [...seed].reduce((v, c) => v + c.charCodeAt(0), 0);
@@ -46,6 +47,8 @@ export function ExamRoom({ id }: { id: string }) {
   const [answers, setAnswers] = useState<Answers>({});
   const [index, setIndex] = useState(0);
   const [flagged, setFlagged] = useState<Set<string>>(new Set());
+  const flaggedRef = useRef<Set<string>>(new Set());
+  const [mediaReady, setMediaReady] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState("");
   const [saveState, setSaveState] = useState("All answers saved");
@@ -104,7 +107,12 @@ export function ExamRoom({ id }: { id: string }) {
         const result = await api<{ attempt: Attempt }>(
           `/api/attempts/${id}${submit ? "/submit" : ""}`,
           submit ? "POST" : "PATCH",
-          { answers: answerRef.current, clientId: clientId(), revision: seq },
+          {
+            answers: answerRef.current,
+            clientId: clientId(),
+            revision: seq,
+            reviewIds: [...flaggedRef.current],
+          },
         );
         handleAttempt(result.attempt);
         setSaveState("All answers saved");
@@ -143,6 +151,8 @@ export function ExamRoom({ id }: { id: string }) {
         }
         setExam(result.exam);
         setAnswers(result.attempt.answers);
+        flaggedRef.current = new Set(result.attempt.reviewIds || []);
+        setFlagged(flaggedRef.current);
         answerRef.current = result.attempt.answers;
         revision.current = result.attempt.revision;
         active.current = result.attempt.status === "active";
@@ -289,7 +299,7 @@ export function ExamRoom({ id }: { id: string }) {
       void sync();
     }, 1200);
     return () => clearTimeout(timer);
-  }, [answers, attempt?.id, sync]);
+  }, [answers, flagged, attempt?.id, sync]);
   const answer = (qid: string, value: string | string[]) => {
     const updated = { ...answerRef.current, [qid]: value };
     answerRef.current = updated;
@@ -387,7 +397,7 @@ export function ExamRoom({ id }: { id: string }) {
         <div className={`exam-timer ${seconds < 300 ? "low" : ""}`}>
           <Clock3 size={20} />
           <div>
-            <small>TIME REMAINING</small>
+            <small>TIME LEFT</small>
             <b>
               {Math.floor(seconds / 60)
                 .toString()
@@ -421,19 +431,23 @@ export function ExamRoom({ id }: { id: string }) {
                 {q.points} {q.points === 1 ? "mark" : "marks"}
               </Badge>
               <button
-                className={`icon-button ${flagged.has(q.id) ? "flagged" : ""}`}
-                aria-label="Flag question for review"
+                className={`button secondary small review-toggle ${flagged.has(q.id) ? "flagged" : ""}`}
+                aria-label={
+                  flagged.has(q.id) ? "Unmark review" : "Mark for review"
+                }
                 aria-pressed={flagged.has(q.id)}
                 onClick={() =>
-                  setFlagged((prev) => {
-                    const s = new Set(prev);
+                  setFlagged(() => {
+                    const s = new Set(flaggedRef.current);
                     if (s.has(q.id)) s.delete(q.id);
                     else s.add(q.id);
+                    flaggedRef.current = s;
                     return s;
                   })
                 }
               >
                 <Bookmark size={19} />
+                {flagged.has(q.id) ? "Unmark review" : "Mark for review"}
               </button>
             </div>
           </div>
@@ -441,6 +455,29 @@ export function ExamRoom({ id }: { id: string }) {
             {QUESTION_TYPES[q.type]}
             {q.type === "multiple" ? " · Select all that apply" : ""}
           </span>
+          <Badge
+            tone={
+              flagged.has(q.id)
+                ? "orange"
+                : (
+                      Array.isArray(answers[q.id])
+                        ? answers[q.id].length
+                        : String(answers[q.id] || "").trim().length
+                    )
+                  ? "green"
+                  : "neutral"
+            }
+          >
+            {flagged.has(q.id)
+              ? "Marked for review"
+              : (
+                    Array.isArray(answers[q.id])
+                      ? answers[q.id].length
+                      : String(answers[q.id] || "").trim().length
+                  )
+                ? "Marked"
+                : "Unmarked"}
+          </Badge>
           <h1 className="exam-question">{q.prompt}</h1>
           {q.image && (
             <img
@@ -449,7 +486,10 @@ export function ExamRoom({ id }: { id: string }) {
               alt="Question illustration"
             />
           )}
-          <fieldset className="answer-fieldset" disabled={submitting}>
+          <fieldset
+            className="answer-fieldset"
+            disabled={submitting || (!!exam.monitoring?.camera && !mediaReady)}
+          >
             <legend className="sr-only">Your answer</legend>
             <QuestionInput
               q={q}
@@ -513,6 +553,13 @@ export function ExamRoom({ id }: { id: string }) {
           </div>
         </section>
         <aside className="exam-navigation">
+          {exam.monitoring?.camera && attempt.status === "active" && (
+            <CameraMonitor
+              attempt={attempt}
+              policy={exam.monitoring}
+              onReady={setMediaReady}
+            />
+          )}
           <div className="panel">
             <div className="list-heading">
               <h3>Your progress</h3>
@@ -542,15 +589,15 @@ export function ExamRoom({ id }: { id: string }) {
             <div className="map-legend">
               <span>
                 <i className="answered" />
-                Answered
+                Marked
               </span>
               <span>
                 <i />
-                Not answered
+                Unmarked
               </span>
               <span>
                 <Bookmark size={12} />
-                For review
+                Marked for review
               </span>
             </div>
             <button
@@ -561,6 +608,10 @@ export function ExamRoom({ id }: { id: string }) {
               Submit exam
             </button>
           </div>
+          <p className="field-help">
+            Marked means answered. Review markers can be removed and do not
+            affect marks.
+          </p>
           <div className="exam-reminder">
             <ShieldCheck size={21} />
             <h4>A little focus goes a long way.</h4>
@@ -808,8 +859,10 @@ function QuestionInput({
   return (
     <label className="field">
       <span>Your answer</span>
-      {q.type === "long" ? (
+      {q.type === "long" || q.type === "code" ? (
         <textarea
+          className={q.type === "code" ? "code-answer" : undefined}
+          spellCheck={q.type === "code" ? false : undefined}
           rows={9}
           placeholder="Take your time. Put your thinking into words…"
           maxLength={20000}

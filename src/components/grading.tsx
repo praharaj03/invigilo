@@ -30,6 +30,8 @@ import { DEMO } from "@/lib/config";
 import { csvHeader, csvAttempt } from "@/lib/csv";
 import { attemptSummary } from "@/lib/attempt-summary";
 import { Pagination, usePagination } from "./pagination";
+import { SessionEvidence } from "./session-evidence";
+import { AnswerReviewButton } from "./answer-review";
 export function Grading({ id }: { id: string }) {
   const { user, toast } = useApp();
   const [exam, setExam] = useState<Exam | null>(null);
@@ -384,6 +386,7 @@ export function Grading({ id }: { id: string }) {
                     ))}
                   </details>
                 )}
+                <SessionEvidence attempt={selected} />
                 {exam.questions.map((q, i) => {
                   const answer = selected.answers[q.id];
                   return (
@@ -435,6 +438,18 @@ export function Grading({ id }: { id: string }) {
                           <p>{q.explanation}</p>
                         </div>
                       )}
+                      {exam.monitoring?.answerReview &&
+                        selected.status !== "active" &&
+                        ["long", "short", "fill_blank", "code"].includes(
+                          q.type,
+                        ) && (
+                          <AnswerReviewButton
+                            key={`${selected.id}-${q.id}`}
+                            attemptId={selected.id}
+                            questionId={q.id}
+                            code={q.type === "code"}
+                          />
+                        )}
                       <label className="marks-input">
                         Marks awarded
                         <input

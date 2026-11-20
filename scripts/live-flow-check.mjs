@@ -6,6 +6,7 @@ import { createClerkClient } from "@clerk/backend";
 import { MongoClient } from "mongodb";
 import { mkdir } from "node:fs/promises";
 import { del } from "@vercel/blob";
+import { runMediaChecks } from "./media-flow-check.mjs";
 nextEnv.loadEnvConfig(process.cwd());
 if (
   process.env.TEST_ISOLATED_RUN !== "true" ||
@@ -33,10 +34,19 @@ const png = Buffer.from(
   "base64",
 );
 let imageUrl;
-const browser = await chromium.launch({ channel: "msedge", headless: true });
+const browser = await chromium.launch({
+  channel: "chrome",
+  headless: true,
+  args: [
+    "--use-fake-ui-for-media-stream",
+    "--use-fake-device-for-media-stream",
+  ],
+});
 const base = process.env.TEST_BASE_URL || "http://localhost:3000";
 async function signup(role, address) {
   const context = await browser.newContext({
+    permissions: ["camera", "microphone"],
+    reducedMotion: "reduce",
     viewport: { width: 1440, height: 1000 },
   });
   const page = await context.newPage();
@@ -119,6 +129,7 @@ try {
     .getByRole("button", { name: /Questions/ })
     .first()
     .click();
+  await teacher.page.getByLabel("Marks", { exact: true }).fill("2");
   await teacher.page
     .getByLabel("Question *", { exact: true })
     .fill("Which structure uses FIFO?");
@@ -176,6 +187,14 @@ try {
     questions: [...exam.questions, extra, ...(imageUrl ? [fileQuestion] : [])],
     fields: [{ id: crypto.randomUUID(), label: "Student ID", required: true }],
     status: "published",
+    monitoring: {
+      camera: false,
+      recording: false,
+      recordAudio: false,
+      faceDetection: false,
+      phoneDetection: false,
+      answerReview: false,
+    },
     startsAt: new Date(Date.now() - 60000).toISOString(),
     endsAt: new Date(Date.now() + 1200000).toISOString(),
     security: {
@@ -281,7 +300,7 @@ try {
     endsAt: exam.endsAt,
     status: exam.status,
     questionCount: exam.questions.length,
-    totalPoints: imageUrl ? 7 : 5,
+    totalPoints: imageUrl ? 8 : 6,
     submittedCount: 1,
     ungradedCount: 1,
   });
@@ -293,7 +312,7 @@ try {
   });
   await teacher.page.getByRole("button", { name: "Mark answers" }).click();
   await expect(teacher.page.getByLabel("Marks for question 1")).toHaveValue(
-    "1",
+    "2",
   );
   await teacher.page.getByLabel("Marks for question 2").fill("3");
   if (imageUrl) {
@@ -349,7 +368,7 @@ try {
     waitUntil: "domcontentloaded",
   });
   await expect(
-    student.page.getByText(imageUrl ? "6 / 7" : "4 / 5", { exact: true }),
+    student.page.getByText(imageUrl ? "7 / 8" : "5 / 6", { exact: true }),
   ).toBeVisible();
   await expect(
     student.page.getByText("Clear examples. Keep practicing.", { exact: true }),
@@ -498,14 +517,14 @@ try {
   ).toMatchObject({
     status: "submitted",
     reason: "Time limit reached",
-    score: 1,
+    score: 2,
   });
   expect(
     saved.find((item) => item.studentId.endsWith("-heartbeat")),
   ).toMatchObject({
     status: "terminated",
     reason: "Connection heartbeat lost",
-    score: 1,
+    score: 2,
   });
   expect(saved.find((item) => item.studentId.endsWith("-active")).status).toBe(
     "active",
@@ -567,8 +586,8 @@ try {
     status: "submitted",
     submittedAt: at,
     graded: true,
-    marks: { [expiryExam.questions[0].id]: 1 },
-    score: 1,
+    marks: { [expiryExam.questions[0].id]: 2 },
+    score: 2,
   }));
   await database.collection("attempts").insertMany(extraAttempts);
   const submissions = await request(
@@ -633,6 +652,17 @@ try {
       passed: true,
     }),
   );
+  await runMediaChecks({
+    teacher,
+    student,
+    database,
+    request,
+    base,
+    run,
+    testUsers,
+    exam,
+    offlineId,
+  });
 } catch (error) {
   console.error(error.message);
   for (const context of browser.contexts())
@@ -670,6 +700,36 @@ try {
             .find({ ownerId: user.id })
             .toArray();
           for (const file of files) await del(file.url);
+          const attempts = await database
+            .collection("attempts")
+            .find(
+              {
+                $or: [
+                  { studentId: user.id },
+                  { examId: { $in: owned.map((e) => e.id) } },
+                ],
+              },
+              { projection: { id: 1 } },
+            )
+            .toArray();
+          const ids = attempts.map((attempt) => attempt.id);
+          const recordings = await database
+            .collection("recordings")
+            .find({ attemptId: { $in: ids } })
+            .toArray();
+          for (const clip of recordings) await del(clip.url);
+          await database
+            .collection("recordings")
+            .deleteMany({ attemptId: { $in: ids } });
+          await database
+            .collection("answerReviews")
+            .deleteMany({ attemptId: { $in: ids } });
+          await database
+            .collection("answerReviewUsage")
+            .deleteMany({ teacherId: user.id });
+          await database
+            .collection("subscriptions")
+            .deleteMany({ userId: user.id });
           await database.collection("files").deleteMany({ ownerId: user.id });
           await database.collection("attempts").deleteMany({
             $or: [

@@ -11,3 +11,4 @@ artifacts/
 .next-build/
 .vercel/
 *.log
+public/vendor/mediapipe/

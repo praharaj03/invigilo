@@ -62,4 +62,7 @@ const dateFormatter = new Intl.DateTimeFormat("en", {
   hour: "numeric",
   minute: "2-digit",
 });
-export const dateLabel = (date: string) => dateFormatter.format(new Date(date));
+export const dateLabel = (date: string) =>
+  Number.isFinite(Date.parse(date))
+    ? dateFormatter.format(new Date(date))
+    : "Not scheduled";

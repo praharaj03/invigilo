@@ -32,6 +32,12 @@ const env = {
   TEST_BASE_URL: base,
   TEST_ISOLATED_RUN: "true",
   NEXT_TEST_DIST: dist,
+  // Paid services are deliberately disabled in disposable verification runs.
+  STRIPE_SECRET_KEY: "",
+  STRIPE_WEBHOOK_SECRET: "",
+  STRIPE_PRO_PRICE_ID: "price_invigilo_verification",
+  COPYLEAKS_EMAIL: "",
+  COPYLEAKS_API_KEY: "",
 };
 const server = spawn(
   process.execPath,

@@ -18,6 +18,7 @@ import type { Attempt, Exam } from "@/lib/types";
 import { useApp } from "./providers";
 import { Shell } from "./shell";
 import { Badge, Spinner } from "./ui";
+import { DeviceChecks } from "./device-checks";
 type Overview = Omit<Exam, "questions"> & {
   questionCount: number;
   totalPoints: number;
@@ -32,6 +33,7 @@ export function JoinExam({ code }: { code: string }) {
   const [starting, setStarting] = useState(false);
   const [online, setOnline] = useState(true);
   const [fullscreen, setFullscreen] = useState(false);
+  const [mediaReady, setMediaReady] = useState(false);
   const router = useRouter();
   useEffect(() => {
     setOnline(navigator.onLine);
@@ -64,7 +66,12 @@ export function JoinExam({ code }: { code: string }) {
       const result = await api<{ attempt: Attempt }>(
         `/api/join/${code}/start`,
         "POST",
-        { clientId: clientId(), details, consent },
+        {
+          clientId: clientId(),
+          details,
+          consent,
+          mediaConsent: exam.monitoring?.camera ? consent : undefined,
+        },
       );
       router.push(
         result.attempt.status === "active"
@@ -237,7 +244,32 @@ export function JoinExam({ code }: { code: string }) {
                     />
                   </label>
                 ))}
+                {exam.monitoring?.camera && (
+                  <>
+                    <div className="callout">
+                      <span>
+                        {exam.monitoring.recording
+                          ? `This exam saves your camera${exam.monitoring.recordAudio ? " and microphone" : ""} privately for the teacher. Recording starts with the exam.`
+                          : "This exam shows a local camera preview. Video is not recorded or uploaded. Visual review signals may be sent to the teacher."}
+                      </span>
+                    </div>
+                    <DeviceChecks
+                      recordingRequired={exam.monitoring.recording}
+                      audioRequired={
+                        exam.monitoring.recording && exam.monitoring.recordAudio
+                      }
+                      onReady={setMediaReady}
+                    />
+                  </>
+                )}
                 <label className="checkbox-label consent">
+                  {exam.monitoring?.answerReview && (
+                    <span className="field-help">
+                      Written answers may be sent to Copyleaks for
+                      teacher-requested AI review. Code similarity is compared
+                      within this exam. Such signals do not prove misconduct.
+                    </span>
+                  )}
                   <input
                     type="checkbox"
                     checked={consent}
@@ -247,6 +279,8 @@ export function JoinExam({ code }: { code: string }) {
                   <span>
                     I’ve read the rules and agree to focus monitoring for this
                     exam.
+                    {exam.monitoring?.camera &&
+                      " I also consent to the camera policy shown above."}
                   </span>
                 </label>
                 <button
@@ -257,6 +291,7 @@ export function JoinExam({ code }: { code: string }) {
                     !!scheduled ||
                     !!closed ||
                     starting ||
+                    (!!exam.monitoring?.camera && !mediaReady) ||
                     (exam.security.fullscreen && !fullscreen)
                   }
                 >

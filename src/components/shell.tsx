@@ -87,8 +87,8 @@ export function Shell({
           </span>
           <h1>Make yourself at home.</h1>
           <p>
-            Sign in, then choose how you’ll use Invigilo. Your account role stays
-            with your profile.
+            Sign in, then choose how you’ll use Invigilo. Your account role
+            stays with your profile.
           </p>
           <div className="role-cards">
             <button onClick={() => onboard("teacher")} disabled={saving}>
@@ -132,6 +132,12 @@ export function Shell({
             href: "/workspace?tab=results",
             icon: GraduationCap,
           },
+          {
+            key: "billing",
+            label: "Invigilo Pro",
+            href: "/workspace/billing",
+            icon: ShieldCheck,
+          },
         ]
       : [
           {
@@ -145,6 +151,12 @@ export function Shell({
             label: "Join an exam",
             href: "/workspace?tab=join",
             icon: Plus,
+          },
+          {
+            key: "devices",
+            label: "Device checks",
+            href: "/workspace/device-check",
+            icon: Settings2,
           },
           {
             key: "results",
@@ -220,7 +232,11 @@ export function Shell({
                   ? "My exams"
                   : active === "join"
                     ? "Join an exam"
-                    : "Results"}
+                    : active === "devices"
+                      ? "Device checks"
+                      : active === "billing"
+                        ? "Invigilo Pro"
+                        : "Results"}
             </b>
           </div>
           <div className="header-right">

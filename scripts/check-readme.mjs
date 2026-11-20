@@ -16,7 +16,7 @@ if (base) {
   ];
 }
 const meaningful = files.filter((file) =>
-  /^(src\/|scripts\/|tests\/|\.github\/|AGENTS\.md$|\.env\.example$|package(?:-lock)?\.json$|(?:next|vitest)\.config\.ts$|tsconfig\.json$)/.test(
+  /^(src\/|public\/|scripts\/|tests\/|\.github\/|AGENTS\.md$|\.env\.example$|package(?:-lock)?\.json$|(?:next|vitest)\.config\.ts$|tsconfig\.json$)/.test(
     file,
   ),
 );

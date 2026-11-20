@@ -62,6 +62,14 @@ function seed(): Store {
   };
   const common = {
     ...newExam("Sarah Wilson"),
+    monitoring: {
+      camera: false,
+      recording: false,
+      recordAudio: false,
+      faceDetection: false,
+      phoneDetection: false,
+      answerReview: false,
+    },
     ownerId: teacher.id,
     createdAt: new Date().toISOString(),
     resultsPublished: false,
@@ -434,6 +442,14 @@ export async function demoRequest(
         }
         attempt.answers = { ...cleanAnswers(sanitized, exam), ...files };
         attempt.revision = value.revision as number;
+        if (Array.isArray(value.reviewIds))
+          attempt.reviewIds = [
+            ...new Set(
+              (value.reviewIds as string[]).filter((id) =>
+                exam.questions.some((q) => q.id === id),
+              ),
+            ),
+          ];
       }
       attempt.lastSeen = new Date().toISOString();
       if (p[2] === "submit") Object.assign(attempt, finalize(attempt, exam));

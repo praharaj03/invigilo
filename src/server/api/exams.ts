@@ -16,6 +16,7 @@ import {
 } from "@/lib/pagination";
 import { cursorFilter } from "../lists";
 import { exportResults } from "../export";
+import { assertRecordingPlan } from "../subscriptions";
 import {
   getExam,
   verifyImages,
@@ -35,6 +36,7 @@ export async function handleExams(req: NextRequest, p: string[]) {
       return json(await teacherSummary(user.id, req.nextUrl.searchParams));
     if (p.length === 1 && method === "POST") {
       const data = examSchema.parse(await body(req));
+      await assertRecordingPlan(user.id, data.monitoring?.recording);
       await verifyImages(data, user.id);
       const exam: Exam = {
         ...data,
@@ -58,12 +60,16 @@ export async function handleExams(req: NextRequest, p: string[]) {
           "The exam has started; questions and timing are locked.",
         );
       const data = examSchema.parse(await body(req));
+      await assertRecordingPlan(user.id, data.monitoring?.recording);
       await verifyImages(data, user.id);
       const result = await collection.updateOne(
         {
           id: exam.id,
           ownerId: user.id,
-          startsAt: { $gt: new Date().toISOString() },
+          $or: [
+            { startsAt: "" },
+            { startsAt: { $gt: new Date().toISOString() } },
+          ],
         },
         { $set: data },
       );

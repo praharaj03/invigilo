@@ -41,7 +41,22 @@ Open http://localhost:3000. The current workspace's ignored `.env.local` contain
 | `NEXT_PUBLIC_CLERK_SIGN_IN_FALLBACK_REDIRECT_URL` | Recommended | `/workspace`                                                                                                |
 | `NEXT_PUBLIC_CLERK_SIGN_UP_FALLBACK_REDIRECT_URL` | Recommended | `/workspace`                                                                                                |
 
-No webhook secret, SMTP credentials, or extra application signing secret is needed for the implemented flow. Never put secrets in a variable beginning with `NEXT_PUBLIC_`. Environment changes require a restart; public variables also require a rebuild for deployment.
+Basic exams do not require SMTP or a billing webhook. Optional Pro purchases require Stripe's secret key, recurring price and webhook signing secret; optional AI text review needs a Copyleaks account. The new variables below are intentionally empty in `.env.example` and the local `.env.local`; existing Clerk, MongoDB and Blob values were preserved. Never put secrets in `NEXT_PUBLIC_` variables. Restart after environment changes, and rebuild for public/model URL changes.
+
+| New variable                      | Purpose and empty-value behavior                                                                                                         | Where to get it                                                                                                                |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `STRIPE_SECRET_KEY`               | Server-only Stripe API key. Empty disables checkout/portal/webhook processing.                                                           | Stripe Dashboard → Developers/Workbench → API keys. Use a test secret key while developing.                                    |
+| `STRIPE_WEBHOOK_SECRET`           | Verifies incoming subscription events. Empty keeps checkout disabled.                                                                    | Signing secret for the `/api/billing/webhook` endpoint, or `stripe listen` for local testing.                                  |
+| `STRIPE_PRO_PRICE_ID`             | Server-controlled recurring Pro price. Empty grants no Pro entitlement.                                                                  | Create the recurring Pro price in Stripe's product catalog; copy its `price_...` ID. Choose your own currency/amount/interval. |
+| `COPYLEAKS_EMAIL`                 | Server-only email for the Copyleaks API account.                                                                                         | Email of the account used in the Copyleaks API dashboard.                                                                      |
+| `COPYLEAKS_API_KEY`               | Server-only AI text review key. Empty makes the review endpoint return setup-required, never a fake score.                               | Generate an API key in the Copyleaks API dashboard.                                                                            |
+| `AI_REVIEW_DAILY_LIMIT`           | Optional text-provider attempts per teacher/UTC day; empty defaults to `25`, accepted `1–10000`. Cached results do not use another slot. | Choose a number based on your provider credit budget; this is not an external credential.                                      |
+| `RECORDING_MAX_BYTES_PER_ATTEMPT` | Optional recording quota; empty defaults to `750000000` bytes. Minimum `3000000`.                                                        | Choose your own storage budget; no account key is needed.                                                                      |
+| `NEXT_PUBLIC_MEDIAPIPE_WASM_URL`  | Optional base URL for MediaPipe WASM. Empty uses the self-hosted WASM copied from the pinned SDK during install/build.                   | Use the pinned SDK's `wasm` directory on your own HTTPS host, or leave empty for the default.                                  |
+| `NEXT_PUBLIC_FACE_MODEL_URL`      | Optional face detector model URL. Empty uses Google's versioned BlazeFace short-range model.                                             | Download/self-host the model from the official MediaPipe face detector docs, or leave empty.                                   |
+| `NEXT_PUBLIC_PHONE_MODEL_URL`     | Optional object detector model URL. Empty uses Google's versioned EfficientDet Lite0 int8 model and its `cell phone` category.           | Download/self-host the model from the official MediaPipe object detector docs, or leave empty.                                 |
+
+The model URLs are public assets, not API keys. Face/phone checks require no paid AI credential. Hosted Stripe Checkout is opened from a server-created session, so this integration does **not** need a Stripe publishable key in the browser.
 
 ### Clerk setup
 
@@ -79,7 +94,7 @@ The database stores file metadata and references. Downloads pass through `/api/f
 - Teacher/student authentication and persistent role onboarding.
 - Teacher dashboard, search/status filters, exam codes and direct links.
 - Exam title, subject, teacher name, instructions, duration, opening/closing window, and custom student detail fields.
-- Ten question formats: multiple choice, multiple select, true/false, short answer, long answer, numerical, fill in the blank, matching, ordering, and file response.
+- Eleven question formats: multiple choice, multiple select, true/false, short answer, long answer, numerical, fill in the blank, matching, ordering, file response, and code answer. Code answers are written for manual marking; untrusted code is not executed.
 - Question image uploads, marks, private rubrics, option editing, duplicate/delete, and question reordering.
 - Draft/published states; repeated editing before the saved opening time; locked questions and timing once that time arrives.
 - Student readiness checks, required consent, fullscreen capability check, timed exam, question navigation, bookmarks, autosave, and confirmed submission.
@@ -99,7 +114,7 @@ Closing or reloading the exam page ends the attempt when the page-exit beacon ar
 
 **A browser website cannot guarantee no cheating or disable every developer tool.** Users can suppress JavaScript events, use another device, take screenshots, or bypass client-side controls. Do not claim these controls provide a locked operating system. For high-stakes exams, add supervision or a managed lockdown client. iPhone/fullscreen support varies: an unsupported device is blocked when fullscreen is required. Teachers can disable this setting before the exam opens to support those devices.
 
-No webcam/microphone recording or biometric processing is implemented. The application stores identity, requested details, answers, uploads, feedback, and integrity events. Establish a retention policy before real institutional use.
+Camera monitoring is an explicit exam policy. Preview mode processes video locally and sends review-event metadata; it saves no video. Pro recording mode saves short private video clips, with microphone audio only when the teacher enables it and the student consents. Face detection counts visible faces; it does not recognize identity or infer personal traits. Establish retention, access and deletion procedures before collecting real exam video. Model/AI signals are not proof of misconduct and do not automatically end attempts or change marks.
 
 ## Verification
 
@@ -180,7 +195,7 @@ Modules in `src/server` use `server-only` to prevent accidental imports into bro
 
 ## Data model and state transitions
 
-The application uses four collections. IDs are strings; Clerk user IDs identify people, while exam, question, attempt and file IDs use UUIDs. All stored timestamps are UTC ISO strings. Display formatting uses the viewer's browser timezone.
+The application uses four core collections plus four optional media/billing/review collections. IDs are strings; Clerk user IDs identify people, while exam, question, attempt and file IDs use UUIDs. All stored timestamps are UTC ISO strings. Display formatting uses the viewer's browser timezone.
 
 | Collection | Stored fields and relationships                                                                                                                                                                              | Constraints and indexes                                                                                                                        |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -208,7 +223,7 @@ It creates missing indexes without dropping collections, modifying records or re
 
 ## API contracts
 
-All endpoints are same-origin and authenticated. Teacher endpoints additionally require the teacher role and exam ownership. Student endpoints require the student role and/or ownership of the attempt. Unauthenticated requests fail with 401; an unselected role returns 409. JSON mutations enforce a 2,000,000-byte body limit while reading the stream. Uploads enforce a 3,500,000-byte multipart envelope limit before parsing and a separate 3 MB file limit, including requests without a Content-Length header.
+All application endpoints are same-origin and authenticated, except the separate Stripe webhook which authenticates its raw body using Stripe's signature. Teacher endpoints additionally require the teacher role and exam ownership. Student endpoints require the student role and/or ownership of the attempt. Unauthenticated requests fail with 401; an unselected role returns 409. JSON mutations enforce a 2,000,000-byte body limit while reading the stream. Uploads enforce a 3,500,000-byte multipart envelope limit before parsing and a separate 3 MB file limit, including requests without a Content-Length header.
 
 | Method and path                          | Access                                           | Input and response                                                                                                              |
 | ---------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
@@ -309,4 +324,112 @@ CI runs on pushes to `main` and pull requests: README maintenance check, `npm ci
 
 ### Change log
 
+- **20 November 2026 — exam workspace, device checks and Pro recording:** added explicit per-question marks, final-step scheduling, persistent review markers, reusable camera/microphone/network checks, local visual review signals, private session clips and teacher playback, server-enforced Stripe entitlements, signed subscription webhooks, optional Copyleaks text review and local code similarity. The affected modules, environment variables, setup steps, APIs and limits are documented below. Added microphone/camera failure cleanup, atomic event throttling, an absolute upload grace deadline and webhook concurrency protection. Verified locally: TypeScript, **51 unit tests**, production build, README guard, clean diff whitespace and **zero production dependency vulnerabilities**. The isolated live workflow passed the original exam/grading/pagination/upload/access checks plus device permission recovery, microphone cleanup after setup failure, preview privacy, real local model loading/no-face signals, review/unmark persistence, Pro gating, private recorded clips/receipts, teacher playback and student clip denial, upload expiry and code similarity. Tagged accounts, records, uploads and the empty temporary database were removed; normal data was preserved. Stripe purchases and Copyleaks provider calls remain untested because the new credentials are deliberately empty; actual hardware, detection accuracy, payment lifecycle and operational video retention still need validation before real use.
+
 - **20 November 2026 — scalability foundation:** split the combined API into feature modules; added cursor pagination, answer-free list responses, on-demand review, full streamed CSV export, configurable pool limits/timeouts, additive index provisioning, bounded JSON/multipart parsing, clean creation DTOs, request IDs/safe logs, repository documentation rules and CI. Architecture, data, APIs, operations and future scaling triggers are defined above. Verified locally: TypeScript, **36 unit tests**, production build, index provisioning, README guard rejection/acceptance, and the complete isolated production workflow. Live checks covered 25 timestamp-tied exam fixtures, owner isolation, paginated result/submission lists, a full 29-row CSV, body/cursor limits, request IDs, grading/uploads/policies and desktop/mobile views. Test accounts/files/records and the empty temporary database were removed; the normal database was preserved. Browser checks reported no page errors/overflow, zero stock Clerk UI and zero loaded demo scripts. Final service inventory: normal MongoDB collections, Clerk users and Blob objects all empty. A production concurrency/load limit has not been established. Implementation commit `550fe21` passed [GitHub CI run 44744995743](https://github.com/praharaj03/invigilo/actions/runs/44744995743), including the README guard, clean install, TypeScript, unit tests and production build on Node.js 24.
+
+## Exam controls, scheduling and media monitoring
+
+New questions start with **no assigned marks** (the editor's internal zero is an invalid sentinel). The teacher must set each question's marks, at least 0.5 and at most 1000. Totals and MCQ scores sum those individual values. Code answers use a code textarea and manual marking; code is never executed by this application.
+
+The final editor step is **Schedule & publish**. New drafts have no opening/closing time and zero/unset duration; they remain editable while unscheduled. Publishing requires the teacher to choose an opening, a future closing time and a 1–480 minute duration. A student's deadline is still capped by the closing time. Existing scheduled exams retain their timing and original lock behavior.
+
+The exam header displays **Time left**. The palette shows **Marked** (an answer is present), **Unmarked**, and **Marked for review**. The review button toggles between Mark for review and Unmark review; clearing an answer does not change its score until the exam is submitted/marked. Review IDs are saved atomically with answer revisions and restored from the attempt. They are navigation aids, not teacher marks or cheating flags.
+
+Students can open `/workspace/device-check` any time. Camera preview, microphone level sampling, connection reachability/download estimate, and browser capability checks are separate actions or one Run all checks action. Device checks do not instantiate a recorder or upload media. The microphone test stops after about three seconds; camera preview stops when closed or the page unmounts. Network results measure this site's endpoint, not universal ISP speed or guaranteed future stability. On phones, use HTTPS: an ordinary LAN-IP HTTP address is not a secure camera context.
+
+### Preview versus saved recording
+
+Teachers configure Camera monitoring, face/multiple-face checks, visible-phone checks, saved recording, optional microphone audio, and answer review in Exam rules. Legacy exams with no monitoring policy keep camera monitoring off. New exams default to camera preview with visual checks; saved recording is off.
+
+- **Preview:** live video stays on the student device. No MediaRecorder or video Blob upload is created. The UI says **Camera preview — not saved**. Selected visual-event metadata may still be sent under the disclosed policy.
+- **Recording:** saving requires an active, unexpired Stripe Pro subscription for the configured price. The server checks this when recording is enabled and again when a new attempt starts. The authorized recording mode is captured in the attempt; an already-started session can finish uploading if the teacher's plan changes mid-exam.
+- **Consent/readiness:** before a monitored attempt starts, the student sees whether video/audio will be saved and consents to that policy. Camera checks must pass; microphone access is also required when audio recording is enabled. Camera and microphone are allowed only for this origin through Permissions-Policy. Browser prompts and OS privacy controls still apply.
+- **Capture:** the browser makes independently playable approximately 15-second WebM/MP4 clips, targeting 160 kbps video and 24 kbps audio when selected. Each clip is at most 3 MB; multipart request parsing is capped at 3.5 MB. Uploads are sequential, retry up to three times, and buffer at most three pending clips. Failed/backlogged uploads pause capture and display a warning. A preview remains a preview; it is never falsely labelled as a saved recording.
+- **Storage:** bytes are stored in the existing private Vercel Blob store. MongoDB stores the attempt ID, sequence, MIME, size, duration, timestamp and private URL. The default quota is 750 MB per attempt and can be set with RECORDING_MAX_BYTES_PER_ATTEMPT. A nominal 30-minute recording with audio is about 41 MB at the target bitrate; actual size and transfer costs vary.
+- **Teacher review:** saved clips appear in the student's marking dialog, with explicit clip counts and final receipt state. Only the owning teacher can stream them. The student upload endpoint binds the client ID and server-authorized attempt mode; students cannot turn preview into recording by changing browser data. Private Blob URLs are not returned in the manifest.
+- **Finalization:** a short tail clip is flushed on leaving the exam, with an upload grace window of ten minutes after the attempt ends. A complete receipt means all declared sequence numbers arrived, not proof of uninterrupted coverage or trustworthy client hardware. Closing the browser, device failures, a lost connection or host termination can leave gaps; missing receipts/clips are shown for review. A process terminated between Blob upload and metadata persistence can leave an orphan object for operational cleanup.
+
+This implementation provides local live preview and saved clip playback. It does not provide a real-time WebRTC feed to the teacher, screen recording, face identity verification or a locked operating system. Automatic video retention/purging is not scheduled. Define access, deletion and cost controls before real institutional recording; retain the database-to-Blob references needed for coordinated cleanup.
+
+### Face, multiple-face and phone signals
+
+MediaPipe runs in a **classic Web Worker**, keeping inference off the answer UI thread. Its loader uses importScripts, so a module worker is unsuitable for this pinned runtime. The pinned SDK JavaScript/WASM is copied to ignored `public/vendor/mediapipe/` during postinstall/prebuild; `npm run media:assets` can restore it manually. The source worker is `public/vision-worker.js`. Public runtime assets bypass auth middleware, while all student data routes remain authenticated.
+
+Default models are versioned Google assets:
+
+- Face: `https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite`
+- Phone/object: `https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/int8/1/efficientdet_lite0.tflite`
+- WASM default: `/vendor/mediapipe/wasm` from installed `@mediapipe/tasks-vision@1.2.3`.
+
+Set the public URL overrides to self-host the models or WASM. These URLs must be reachable by the browser and support the required cross-origin access if hosted elsewhere. No images are sent to an external detection API: frames are transferred to the local worker and released after processing. Model download requests still reach the configured asset hosts.
+
+The worker samples about every four seconds, only one frame at a time. A repeated no-face, multiple-face or visible-phone observation requires two consecutive detections before reporting, and each type is throttled to once per 30 seconds. The phone score threshold is 0.65. Camera/detector/recording failures have separate event types. The attempt retains the most recent 200 events plus aggregate counts. These events **do not** increment the focus-violation termination counter or automatically adjust marks.
+
+Lighting, camera position, occlusion, device speed and model limitations can produce false positives or misses. Face counting is not face recognition. A visible-phone model cannot detect a phone outside the camera view. A browser can report focus/tab/fullscreen changes, but cannot reliably identify the destination app/site or prove AI use. See the official [face detector](https://ai.google.dev/edge/mediapipe/solutions/vision/face_detector/web_js) and [object detector](https://ai.google.dev/edge/mediapipe/solutions/vision/object_detector/web_js) documentation.
+
+## Configure Stripe Pro with empty credentials
+
+No Stripe account, price, charge or subscription was created by this change. Fill the three empty Stripe variables yourself:
+
+1. Open [Stripe Dashboard API keys](https://dashboard.stripe.com/test/apikeys) in test mode and copy the secret API key into STRIPE_SECRET_KEY in ignored `.env.local`. Keep test and live environments separate; see [Stripe API keys](https://docs.stripe.com/keys).
+2. In Stripe's product catalog create Invigilo Pro with a **recurring** price. Choose the currency, amount and billing interval yourself. Copy its `price_...` ID into STRIPE_PRO_PRICE_ID. A price ID is not a publishable API key.
+3. Configure a **snapshot-payload** webhook endpoint at `https://YOUR_DOMAIN/api/billing/webhook`, using API version `2026-11-18.endive` to match the pinned Stripe SDK. Subscribe to `customer.subscription.created`, `customer.subscription.updated`, and `customer.subscription.deleted`. Copy that destination's signing secret into STRIPE_WEBHOOK_SECRET. For local testing, use the [Stripe CLI webhook workflow](https://docs.stripe.com/webhooks):
+
+   ```powershell
+   stripe listen --forward-to localhost:3000/api/billing/webhook
+   ```
+
+   Copy the CLI's `whsec_...` value into the local variable; the deployed endpoint has its own signing secret.
+
+4. Set NEXT_PUBLIC_APP_URL to the actual site origin, configure the Stripe Customer Portal, and restart the app. Use HTTPS for a deployed site. Open `/workspace/billing`, create a test checkout and verify signed subscription events before enabling real payments.
+5. Pro is activated from verified subscription events, not the success redirect, client metadata, user role, or a browser boolean. Incomplete/trialing/past-due/unpaid/cancelled/expired or wrong-price subscriptions do not grant Pro. Stripe webhooks update the server-only subscription record; duplicate updates are idempotent and older event timestamps cannot replace newer state. An atomic write guard prevents cancellation of a different subscription from revoking a concurrently saved active purchase. Stripe event timestamps have one-second precision: same-second ordering and missed deliveries still require reconciliation against Stripe before enabling real payments.
+
+An existing Pro teacher can open Manage subscription in Stripe's hosted portal. Historical saved clips remain accessible to their owning teacher after subscription expiry, while new recorded attempts require an active entitlement. Keep the configured price consistent with existing subscriptions when changing pricing. Signed webhook delivery and provider reconciliation are essential; the local unit/fixture tests do not replace a real Stripe test-mode checkout and renewal/cancellation test.
+
+## Configure answer review and understand its limits
+
+Teachers can enable answer review before the exam starts. The student sees the policy. The marking dialog offers a separate, explicit action for each supported submitted answer; no signal changes grades automatically.
+
+For written answers, create/access a [Copyleaks API account](https://api.copyleaks.com/) and generate a key in its API dashboard. Put that account's email in COPYLEAKS_EMAIL and the API key in COPYLEAKS_API_KEY, then restart. These are server-only. See [provider authentication](https://docs.copyleaks.com/using-the-apis/authentication) and [AI text detection](https://docs.copyleaks.com/reference/actions/writer-detector/check/). The user must have provider credits and supported content; this integration sends raw answer text only, not student names/email or camera footage.
+
+- Written-answer checks use the supported synchronous text endpoint, require at least 255 characters, and use the conservative sensitivity setting. The provider-reported AI signal is labelled as such and can be incorrect. Unsupported/failed checks return an error, never a fabricated clean result. Provider keys are empty by default; real provider accuracy/credit behavior needs testing after configuration.
+- Results are cached by attempt/question/content hash, and a request reservation prevents duplicate concurrent scans. AI_REVIEW_DAILY_LIMIT defaults to 25 provider attempts per teacher per UTC day, including failed provider attempts; cached results and local code comparisons do not consume another slot. A host interrupted during a scan can leave a pending reservation requiring operational cleanup.
+- Provider access tokens are cached per process for up to 47 hours. The provider limits login traffic; before scaling to many cold app instances, add a shared protected token cache or a dedicated review worker and verify provider quotas.
+- **Code checks are structural similarity review, not AI-authorship detection.** They normalize identifiers/numbers, compare token shingles against up to 200 other recent submitted answers for that question, and show up to five matches. Very short code is rejected; templates and standard solutions can match. This is not internet plagiarism search or proof of copying.
+- Copyleaks deprecated its standalone source-code AI endpoint in August 2025 and removed AI code detection from its submit endpoints in December 2025. The app does not send source code to an unsupported endpoint or label code as AI-generated. See the [official provider release notes](https://docs.copyleaks.com/resources/updates/release-notes/). External AI app/site detection remains limited to ordinary focus/tab observations.
+
+## Additional data, routes and verification
+
+| Collection          | Purpose                                                                                             | Index                                         |
+| ------------------- | --------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `subscriptions`     | Server-only Stripe customer/subscription/price/status/expiry and latest event time for each teacher | Unique userId                                 |
+| `recordings`        | Private clip reference, attempt ID, sequence, bytes, duration and MIME                              | Unique id; unique `(attemptId, sequence)`     |
+| `answerReviews`     | Content-hash review reservation and optional provider result                                        | Unique `(attemptId, questionId, contentHash)` |
+| `answerReviewUsage` | Per-teacher UTC-day provider attempt counter                                                        | Unique `(teacherId, day)`                     |
+
+Attempts additionally store `reviewIds`, optional consented `media` policy/receipt/quota metadata, recent `monitoringEvents`, and aggregate `monitoringCounts`. Exams store the optional monitoring policy. No identity embeddings are stored. Run `npm run db:indexes` before turning off automatic index creation in a deployment.
+
+| API                                                | Access and contract                                                                                                                  |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /api/billing`                                 | Teacher; returns entitlement/status/configured flags, not Stripe credentials.                                                        |
+| `POST /api/billing/checkout`                       | Teacher; creates hosted subscription checkout for the server-configured price.                                                       |
+| `POST /api/billing/portal`                         | Teacher; creates a portal session for their stored Stripe customer.                                                                  |
+| `POST /api/billing/webhook`                        | Stripe-signed raw body; updates subscription state. No browser session is required.                                                  |
+| `GET /api/compatibility`                           | Signed in; reachability response. `?download=true` returns 256 KiB of non-compressible data for a connection estimate.               |
+| `GET /api/monitoring/:attemptId`                   | Owning student or exam teacher; bounded recent events, counts and media receipt.                                                     |
+| `POST /api/monitoring/:attemptId`                  | Owning active student/client; validated review signal, optional confidence; throttled per type.                                      |
+| `GET /api/recordings/:attemptId/status`            | Owning student or exam teacher; next sequence and media receipt without private URLs.                                                |
+| `POST /api/recordings/:attemptId`                  | Recording-authorized student/client; multipart file, clientId, sequence, durationMs; idempotent receipt for an existing sequence.    |
+| `POST /api/recordings/:attemptId/complete`         | Same student/client; expectedClips final receipt, complete only with contiguous declared sequences.                                  |
+| `GET /api/recordings/:attemptId?after=-1&limit=24` | Owning teacher; ascending sequence page, maximum 100; `{ items, total, nextAfter, media }`.                                          |
+| `GET /api/recordings/:attemptId/clips/:clipId`     | Owning teacher only; private video stream.                                                                                           |
+| `POST /api/reviews/:attemptId/:questionId`         | Exam teacher, completed attempt, enabled exam policy; `{ confirmExternal: true }` for text-provider use. Code uses local similarity. |
+
+`src/lib/recorder.ts` handles bounded capture/upload queues; `src/lib/vision.ts` and `public/vision-worker.js` handle local visual processing; `src/components/device-checks.tsx`, `camera-monitor.tsx`, `session-evidence.tsx`, and `answer-review.tsx` provide the UI. Device checks serialize overlapping requests and stop acquired microphone/camera tracks when setup fails; microphone recovery is also checked. Server feature modules enforce their own ownership/entitlement boundaries. `src/server/api/billing-webhook.ts` validates signatures against the unmodified bounded body; the Next.js webhook route only delegates. Visual-event throttling uses an atomic database predicate, and recording uploads have an absolute deadline-plus-ten-minute limit even if stored attempt status is stale. Stripe and MediaPipe versions are pinned in the package files.
+
+The isolated live runner disables Stripe/Copyleaks credentials for its child processes, uses a non-billable subscription fixture only in its temporary database, and uses simulated camera/microphone input. It never purchases a real plan or sends answers to a paid detector. Media checks run in installed Chrome; the separate UI smoke check uses Edge. Simulated device behavior and real-world detection accuracy are different: validate actual phones, lighting, permissions and provider billing before a real monitored cohort.
+
+Verification for this media update is recorded in the change log above. Two complete isolated live runs passed; the final run additionally confirmed decoded video playback advances and the microphone succeeds after the injected setup failure. Existing core live exam checks use non-uniform question marks (2, 4 and 2), ensuring totals and MCQ grading do not assume one point per question. `tests/unit/billing-webhook.test.ts` exercises the real signature-verifying handler with an isolated database boundary, including tampered bytes, duplicate/old events, cancellation, a concurrent new purchase, missing teachers and database retries. The live media runner additionally asserts that four simultaneous identical visual signals produce only one accepted event.
+
+The final read-only service inventory found one retained application profile and one retained development Clerk user, no reserved test users, zero exams/attempts/files/recordings/subscriptions/reviews/usage records and zero Blob objects. The retained account was preserved. Existing service credentials remain configured; all ten new billing/review/media environment variables remain empty in ignored `.env.local`.

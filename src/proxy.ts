@@ -10,7 +10,7 @@ export default enabled
     };
 export const config = {
   matcher: [
-    "/((?!_next|.*\\.(?:svg|png|jpg|jpeg|webp|ico|woff2)).*)",
+    "/((?!_next|vendor/mediapipe/|vision-worker\\.js|.*\\.(?:svg|png|jpg|jpeg|webp|ico|woff2)).*)",
     "/(api|trpc)(.*)",
   ],
 };

@@ -218,6 +218,9 @@ export async function handleAttempts(req: NextRequest, p: string[]) {
       if (data.clientId !== attempt.clientId)
         throw new ApiError(409, "Another session owns this exam.");
       const answers = cleanAnswers(data.answers, exam);
+      const reviewIds = data.reviewIds?.filter((id) =>
+        exam.questions.some((q) => q.id === id),
+      );
       for (const q of exam.questions.filter((q) => q.type === "file"))
         if (answers[q.id]) {
           const record = await (
@@ -245,6 +248,7 @@ export async function handleAttempts(req: NextRequest, p: string[]) {
         {
           $set: {
             answers,
+            ...(reviewIds ? { reviewIds } : {}),
             revision: data.revision,
             lastSeen: new Date().toISOString(),
           },

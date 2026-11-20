@@ -49,12 +49,25 @@ Repository: https://github.com/praharaj03/invigilo (private, main branch).
 - [x] Verify the complete production flow, pagination behavior, and clean test-data removal using an isolated temporary database.
 - [x] Push the finished scalability changes and inspect the GitHub CI result: implementation 550fe21, Verify Invigilo run 44744995743 succeeded.
 
+## Exam workspace, device checks and Pro recording
+
+- [x] Simplify answer/review controls, persist review markers, require explicit question marks, and move scheduling to the last editor step.
+- [x] Add reusable student camera/microphone/network/compatibility checks and explicit media consent.
+- [x] Add honest camera preview/recording states, local face/multiple-face/phone review signals, and private Blob session clips with teacher playback.
+- [x] Add server-enforced Stripe Pro entitlement, checkout/portal and verified webhooks with new credentials left empty.
+- [x] Add teacher text-AI review and code-integrity review with documented limits; retain focus/tab evidence without claiming external-app identification.
+- [x] Document new variables and exact setup steps in README.md; preserve existing local credentials.
+- [x] Run unit, build, browser/live permission and recording checks; clean only tagged test data and verify decoded teacher video playback and microphone recovery.
+- [ ] Push the verified media changes and inspect GitHub CI.
+
 ## Deployment prerequisite
 
 Clerk, MongoDB, and private Blob credentials are configured in ignored .env.local; the complete live flow including uploads has been verified. The private invigilo-uploads store (bom1) is linked to the Development environment of the Vercel project invigilo. The existing MongoDB database name is preserved. Native MongoDB connections require a Node.js host such as Vercel; Sites' Cloudflare Worker runtime cannot host this backend. No external deployment has been created.
 
 ## Verification evidence
 
+- Media update: TypeScript, 51 unit tests, production build, README/format/whitespace checks, zero production dependency vulnerabilities and two complete isolated live runs passed. Final run verified actual decoded teacher playback and microphone recovery after an injected setup failure.
+- Media cleanup inventory: one existing app profile/Clerk user preserved, zero reserved test users, no exams/attempts/files/recordings/subscriptions/reviews/usage records, and zero Blob objects. New provider/media variables remain empty; real Stripe/Copyleaks lifecycle and physical camera/phone accuracy remain untested.
 - TypeScript: passed.
 - Unit tests: 36 passed across grading, server timing, answer validation/redaction, browser demo summaries, Clerk error handling, cursor boundaries/timestamp ties, literal search, and CSV encoding.
 - Production dependency audit: zero vulnerabilities.

@@ -9,6 +9,7 @@ export const QUESTION_TYPES = {
   matching: "Match the pairs",
   ordering: "Arrange in order",
   file: "File response",
+  code: "Code answer",
 } as const;
 export type QuestionType = keyof typeof QUESTION_TYPES;
 export type Role = "teacher" | "student";
@@ -28,6 +29,27 @@ export interface Question {
   image?: string;
   explanation?: string;
   matchChoices?: string[];
+  language?: string;
+}
+export interface MonitoringPolicy {
+  camera: boolean;
+  recording: boolean;
+  recordAudio: boolean;
+  faceDetection: boolean;
+  phoneDetection: boolean;
+  answerReview: boolean;
+}
+export type MonitoringSignal =
+  | "no_face"
+  | "multiple_faces"
+  | "phone"
+  | "camera_lost"
+  | "recording_error"
+  | "detector_error";
+export interface MonitoringEvent {
+  type: MonitoringSignal;
+  at: string;
+  confidence?: number;
 }
 export interface Exam {
   id: string;
@@ -52,6 +74,7 @@ export interface Exam {
     shuffle: boolean;
   };
   resultsPublished: boolean;
+  monitoring?: MonitoringPolicy;
 }
 export type Answer = string | string[];
 export type Answers = Record<string, Answer>;
@@ -81,6 +104,18 @@ export interface Attempt {
   graded: boolean;
   remarks: string;
   feedback?: { rating: number; ease: number; comment: string; at: string };
+  reviewIds?: string[];
+  media?: {
+    mode: "preview" | "recording";
+    consentAt: string;
+    recordAudio: boolean;
+    state: "pending" | "recording" | "complete" | "incomplete";
+    uploadedClips: number;
+    expectedClips?: number;
+    bytesReserved?: number;
+  };
+  monitoringEvents?: MonitoringEvent[];
+  monitoringCounts?: Partial<Record<MonitoringSignal, number>>;
 }
 export type AttemptSummary = Omit<Attempt, "answers" | "clientId" | "revision">;
 export interface Page<T> {

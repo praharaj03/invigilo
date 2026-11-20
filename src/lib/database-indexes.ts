@@ -17,4 +17,13 @@ export const DATABASE_INDEXES: Record<string, IndexDescription[]> = {
     { key: { examId: 1, status: 1 } },
   ],
   files: [{ key: { id: 1 }, unique: true }],
+  subscriptions: [{ key: { userId: 1 }, unique: true }],
+  recordings: [
+    { key: { id: 1 }, unique: true },
+    { key: { attemptId: 1, sequence: 1 }, unique: true },
+  ],
+  answerReviews: [
+    { key: { attemptId: 1, questionId: 1, contentHash: 1 }, unique: true },
+  ],
+  answerReviewUsage: [{ key: { teacherId: 1, day: 1 }, unique: true }],
 };

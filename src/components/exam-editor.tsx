@@ -40,6 +40,7 @@ import { Badge, Spinner } from "./ui";
 import { ShareExam } from "./share-exam";
 type Editable = ReturnType<typeof newExam>;
 const localDate = (iso: string) => {
+  if (!iso || !Number.isFinite(Date.parse(iso))) return "";
   const d = new Date(iso);
   return new Date(d.getTime() - d.getTimezoneOffset() * 60_000)
     .toISOString()
@@ -55,7 +56,14 @@ export function ExamEditor({ id }: { id?: string }) {
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [share, setShare] = useState<Exam | null>(null);
+  const [pro, setPro] = useState(false);
   const router = useRouter();
+  useEffect(() => {
+    if (user?.role === "teacher" && !DEMO)
+      void api<{ pro: boolean }>("/api/billing")
+        .then((value) => setPro(value.pro))
+        .catch(() => {});
+  }, [user?.id, user?.role]);
   useEffect(() => {
     if (!user) return;
     if (id) {
@@ -79,6 +87,14 @@ export function ExamEditor({ id }: { id?: string }) {
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
   const locked = !!stored && Date.now() >= Date.parse(stored.startsAt);
+  const monitoring = exam.monitoring || {
+    camera: false,
+    recording: false,
+    recordAudio: false,
+    faceDetection: false,
+    phoneDetection: false,
+    answerReview: false,
+  };
   function update<K extends keyof Editable>(key: K, value: Editable[K]) {
     setExam((e) => ({ ...e, [key]: value }));
     setDirty(true);
@@ -111,6 +127,25 @@ export function ExamEditor({ id }: { id?: string }) {
     update("questions", list);
   }
   async function save(status: Exam["status"]) {
+    if (
+      exam.questions.some((q) => !Number.isFinite(q.points) || q.points < 0.5)
+    ) {
+      setStep(1);
+      setError(
+        "Set the marks for every question before saving. There is no default one-mark question.",
+      );
+      return;
+    }
+    if (
+      status === "published" &&
+      (!exam.startsAt || !exam.endsAt || exam.duration < 1)
+    ) {
+      setStep(3);
+      setError(
+        "Set the exam duration, opening and closing time in Schedule & publish.",
+      );
+      return;
+    }
     const payload = { ...exam, status };
     // Demo assets are local data URLs; production validation only permits owned Blob references.
     const validation = examSchema.safeParse({
@@ -239,7 +274,7 @@ export function ExamEditor({ id }: { id?: string }) {
                   "Exam details",
                   "Questions",
                   "Exam rules",
-                  "Review & share",
+                  "Schedule & publish",
                 ].map((name, i) => (
                   <button
                     key={name}
@@ -313,19 +348,7 @@ export function ExamEditor({ id }: { id?: string }) {
                     </label>
                     <div className="form-divider" />
                     <h3>A little structure goes a long way.</h3>
-                    <div className="form-grid three">
-                      <label className="field">
-                        <span>Duration (minutes)</span>
-                        <input
-                          type="number"
-                          min={1}
-                          max={480}
-                          value={exam.duration}
-                          onChange={(e) =>
-                            update("duration", Number(e.target.value))
-                          }
-                        />
-                      </label>
+                    <div className="form-grid">
                       <label className="field">
                         <span>Number of questions</span>
                         <input
@@ -353,42 +376,7 @@ export function ExamEditor({ id }: { id?: string }) {
                         <input value={totalPoints(exam)} readOnly />
                       </label>
                     </div>
-                    <div className="form-grid">
-                      <label className="field">
-                        <span>Exam opens</span>
-                        <input
-                          type="datetime-local"
-                          value={localDate(exam.startsAt)}
-                          onChange={(e) =>
-                            e.target.value &&
-                            update(
-                              "startsAt",
-                              new Date(e.target.value).toISOString(),
-                            )
-                          }
-                        />
-                      </label>
-                      <label className="field">
-                        <span>Exam closes</span>
-                        <input
-                          type="datetime-local"
-                          value={localDate(exam.endsAt)}
-                          onChange={(e) =>
-                            e.target.value &&
-                            update(
-                              "endsAt",
-                              new Date(e.target.value).toISOString(),
-                            )
-                          }
-                        />
-                      </label>
-                    </div>
-                    <p className="field-help">
-                      Times use your device’s timezone (
-                      {Intl.DateTimeFormat().resolvedOptions().timeZone}).
-                      Students get the duration above, capped by the closing
-                      time.
-                    </p>
+
                     <div className="form-divider" />
                     <div className="list-heading">
                       <div>
@@ -565,7 +553,9 @@ export function ExamEditor({ id }: { id?: string }) {
                                 min={0.5}
                                 max={1000}
                                 step={0.5}
-                                value={q.points}
+                                required
+                                value={q.points || ""}
+                                placeholder="Set marks"
                                 onChange={(e) =>
                                   updateQuestion(index, {
                                     points: Number(e.target.value),
@@ -879,6 +869,95 @@ export function ExamEditor({ id }: { id?: string }) {
                   </div>
                 )}
               </fieldset>
+              {step === 2 && (
+                <div className="panel editor-panel monitoring-options">
+                  <h2>Camera and review settings</h2>
+                  <p className="muted">
+                    Camera preview and saved recording are different modes.
+                    Students see the policy before starting.
+                  </p>
+                  <fieldset disabled={locked || saving}>
+                    {(
+                      [
+                        [
+                          "camera",
+                          "Camera monitoring",
+                          "Show a local preview. A working camera is required when enabled.",
+                        ],
+                        [
+                          "faceDetection",
+                          "Face and multiple-face checks",
+                          "Local model signals for teacher review; no face recognition or identity matching.",
+                        ],
+                        [
+                          "phoneDetection",
+                          "Visible phone checks",
+                          "Flag a possible phone visible in the camera image.",
+                        ],
+                        [
+                          "recording",
+                          "Save session recording (Pro)",
+                          "Save private video clips against each student's attempt.",
+                        ],
+                        [
+                          "recordAudio",
+                          "Include microphone audio",
+                          "Save audio with video only when recording is enabled.",
+                        ],
+                        [
+                          "answerReview",
+                          "Written-answer AI and code integrity review",
+                          "Allow teacher-requested text checks with Copyleaks and local code-similarity review.",
+                        ],
+                      ] as const
+                    ).map(([key, label, help]) => (
+                      <label className="checkbox-label" key={key}>
+                        <input
+                          type="checkbox"
+                          checked={monitoring[key]}
+                          disabled={
+                            (key === "recording" &&
+                              (!pro || !monitoring.camera)) ||
+                            (key === "recordAudio" &&
+                              (!pro || !monitoring.recording)) ||
+                            (["faceDetection", "phoneDetection"].includes(
+                              key,
+                            ) &&
+                              !monitoring.camera)
+                          }
+                          onChange={(event) =>
+                            update("monitoring", {
+                              ...monitoring,
+                              [key]: event.target.checked,
+                              ...(key === "camera" && !event.target.checked
+                                ? { recording: false, recordAudio: false }
+                                : {}),
+                              ...(key === "recording" && !event.target.checked
+                                ? { recordAudio: false }
+                                : {}),
+                            })
+                          }
+                        />
+                        <span>
+                          <b>{label}</b>
+                          <small>{help}</small>
+                        </span>
+                      </label>
+                    ))}
+                  </fieldset>
+                  {!pro && (
+                    <p className="field-help">
+                      Saved recording requires an active Pro subscription.{" "}
+                      <Link href="/workspace/billing">View Invigilo Pro</Link>
+                    </p>
+                  )}
+                  <div className="callout">
+                    Visual and AI signals can be incorrect. Review evidence
+                    before making a decision; these signals do not change marks
+                    or automatically end an exam.
+                  </div>
+                </div>
+              )}
               {step === 3 && (
                 <div className="panel editor-panel">
                   <div className="panel-title">
@@ -890,6 +969,67 @@ export function ExamEditor({ id }: { id?: string }) {
                       <p>Everything your students need to get started.</p>
                     </div>
                   </div>
+                  <fieldset
+                    className="schedule-fields"
+                    disabled={locked || saving}
+                  >
+                    <h3>Set the exam timing</h3>
+                    <p className="muted">
+                      Choose the duration and exam window after your questions
+                      and rules are ready.
+                    </p>
+                    <div className="form-grid">
+                      <label className="field">
+                        <span>Duration (minutes)</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={480}
+                          value={exam.duration || ""}
+                          placeholder="Set duration"
+                          onChange={(e) =>
+                            update("duration", Number(e.target.value))
+                          }
+                        />
+                      </label>
+                    </div>
+                    <div className="form-grid">
+                      <label className="field">
+                        <span>Exam opens</span>
+                        <input
+                          type="datetime-local"
+                          value={localDate(exam.startsAt)}
+                          onChange={(e) =>
+                            e.target.value &&
+                            update(
+                              "startsAt",
+                              new Date(e.target.value).toISOString(),
+                            )
+                          }
+                        />
+                      </label>
+                      <label className="field">
+                        <span>Exam closes</span>
+                        <input
+                          type="datetime-local"
+                          value={localDate(exam.endsAt)}
+                          onChange={(e) =>
+                            e.target.value &&
+                            update(
+                              "endsAt",
+                              new Date(e.target.value).toISOString(),
+                            )
+                          }
+                        />
+                      </label>
+                    </div>
+                    <p className="field-help">
+                      Times use your device’s timezone (
+                      {Intl.DateTimeFormat().resolvedOptions().timeZone}).
+                      Students get the duration above, capped by the closing
+                      time.
+                    </p>
+                  </fieldset>
                   <h2>{exam.title || "Your untitled exam"}</h2>
                   <p className="muted">
                     {exam.subject || "Subject"} · {exam.teacherName}

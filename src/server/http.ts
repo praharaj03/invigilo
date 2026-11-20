@@ -7,7 +7,7 @@ export const json = (value: unknown, status = 200) =>
     status,
     headers: { "Cache-Control": "no-store" },
   });
-async function readLimited(req: Request, maxBytes: number) {
+export async function readLimited(req: Request, maxBytes: number) {
   if (Number(req.headers.get("content-length") || 0) > maxBytes)
     throw new ApiError(413, "Request is too large.");
   const reader = req.body?.getReader();
@@ -99,6 +99,11 @@ export async function respond(req: Request, action: () => Promise<Response>) {
       "join",
       "attempts",
       "files",
+      "billing",
+      "monitoring",
+      "recordings",
+      "compatibility",
+      "reviews",
     ].includes(segment)
       ? segment
       : "unknown";

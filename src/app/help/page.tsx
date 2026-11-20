@@ -16,6 +16,56 @@ import { DEMO } from "@/lib/config";
 export const metadata = { title: "Help center" };
 const guides = [
   {
+    id: "devices",
+    icon: <Settings2 />,
+    title: "Check your devices any time",
+    subtitle: "Camera, microphone, connection and compatibility",
+    content: (
+      <>
+        <p>
+          Open Device checks in your student workspace. Run all checks or test
+          one device at a time. Camera preview and the microphone meter are
+          local; they do not create a recording. Use HTTPS on mobile devices.
+        </p>
+        <p>
+          Before a camera-required exam, allow camera access and complete the
+          displayed checks. If the teacher also records audio, test the
+          microphone. Read the exact camera/recording policy before agreeing to
+          start.
+        </p>
+      </>
+    ),
+  },
+  {
+    id: "recording",
+    icon: <ShieldCheck />,
+    title: "Preview, recording and visual signals",
+    subtitle: "Clear states and private teacher review",
+    content: (
+      <>
+        <p>
+          Camera preview means video is not saved. Saved recording is a Pro
+          teacher feature: short private clips appear against each student's
+          attempt for authorized teacher playback. The indicator shows recording
+          only while capture is active; failed uploads or unavailable cameras
+          are shown as errors.
+        </p>
+        <p>
+          Face count, multiple-face and visible-phone checks run locally and can
+          be wrong. They do not recognize identity or prove cheating. Focus and
+          tab events cannot identify which external app or AI website was used.
+        </p>
+        <p>
+          Written-answer AI review is optional and uses Copyleaks when
+          configured. Code answers use a similarity comparison with other
+          submitted answers, not an AI-authorship verdict. All these signals
+          require teacher review.
+        </p>
+      </>
+    ),
+  },
+
+  {
     id: "getting-started",
     icon: <GraduationCap />,
     title: "Make yourself at home",
@@ -82,7 +132,7 @@ const guides = [
     id: "question-tools",
     icon: <BookOpen />,
     title: "Choose the right question tool",
-    subtitle: "Ten formats, different ways to show understanding",
+    subtitle: "Eleven formats, including code answers",
     content: (
       <>
         <div className="help-type-grid">
@@ -330,10 +380,11 @@ const guides = [
           termination.
         </p>
         <p>
-          No camera or microphone recording is used. Only the account identity,
-          requested student details, answers, uploads, security events, and site
-          feedback are stored. Teachers should explain their assessment policy
-          and retention period to students.
+          Camera preview stays on the student device. When the teacher enables
+          Pro recording, video clips and optional microphone audio are saved
+          privately after consent. Face/phone signals need human review and do
+          not automatically change marks. Teachers should explain access and
+          retention policies.
         </p>
       </>
     ),

@@ -6179,3 +6179,168 @@ code {
     max-width: none;
   }
 }
+/* Camera previews, device checks and recording evidence */
+.device-checks {
+  margin: 20px 0;
+}
+.device-checks .panel-title {
+  align-items: flex-start;
+}
+.device-checks h2 {
+  font-size: 20px;
+}
+.device-preview {
+  display: block;
+  width: 100%;
+  max-width: 480px;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  background: #1d1a2b;
+  border-radius: 12px;
+  margin: 16px 0;
+}
+.device-test-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 20px;
+}
+.device-test-grid > div {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid #e8e3f1;
+  border-radius: 12px;
+}
+.device-test-grid b {
+  display: block;
+  margin-top: 8px;
+}
+.device-test-grid p {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.device-test-grid progress {
+  display: block;
+  width: 100%;
+  margin-bottom: 12px;
+  accent-color: #6654e8;
+}
+.readiness-card .device-test-grid {
+  grid-template-columns: 1fr;
+}
+.camera-monitor {
+  padding: 16px;
+  margin-bottom: 18px;
+}
+.camera-monitor-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  margin-bottom: 12px;
+}
+.camera-monitor video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 10px;
+  background: #1d1a2b;
+}
+.camera-monitor p,
+.camera-monitor small {
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.camera-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #81758c;
+  margin-left: auto;
+}
+.camera-dot.recording {
+  background: #dd3d55;
+  box-shadow: 0 0 0 4px #fce8ec;
+}
+.monitoring-options {
+  margin-top: 18px;
+}
+.monitoring-options fieldset,
+.schedule-fields {
+  border: 0;
+  padding: 0;
+  margin: 0 0 20px;
+  min-width: 0;
+}
+.monitoring-options .checkbox-label {
+  align-items: flex-start;
+  margin: 18px 0;
+}
+.monitoring-options .checkbox-label b,
+.monitoring-options .checkbox-label small {
+  display: block;
+}
+.monitoring-options small {
+  margin-top: 5px;
+  color: #736b83;
+  line-height: 1.6;
+}
+.review-toggle.flagged {
+  color: #9a5f14;
+  background: #fff4e0;
+  border-color: #ecd4af;
+}
+.code-answer {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  tab-size: 2;
+}
+.session-evidence {
+  border: 1px solid #e8e3f1;
+  border-radius: 12px;
+  padding: 20px;
+  margin: 20px 0;
+}
+.session-evidence p,
+.answer-review p {
+  line-height: 1.7;
+}
+.recording-player {
+  display: block;
+  width: 100%;
+  max-height: 420px;
+  background: #1d1a2b;
+  border-radius: 10px;
+  margin: 16px 0;
+}
+.clip-list {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.answer-review {
+  margin: 18px 0;
+}
+.billing-card {
+  max-width: 780px;
+}
+.billing-card li {
+  margin: 12px 0;
+}
+@media (max-width: 600px) {
+  .device-test-grid {
+    grid-template-columns: 1fr;
+  }
+  .review-toggle {
+    max-width: 180px;
+    white-space: normal;
+  }
+  .exam-question-meta {
+    flex-wrap: wrap;
+  }
+  .session-evidence {
+    padding: 14px;
+  }
+}

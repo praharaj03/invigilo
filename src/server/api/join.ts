@@ -9,6 +9,7 @@ import { profile } from "@/lib/auth";
 import { totalPoints, type Attempt, type Exam } from "@/lib/types";
 import { studentAttempt, studentExam } from "@/lib/exam-logic";
 import { checkTime } from "../exam-repository";
+import { assertRecordingPlan } from "../subscriptions";
 
 export async function handleJoin(req: NextRequest, p: string[]) {
   const method = req.method;
@@ -35,6 +36,7 @@ export async function handleJoin(req: NextRequest, p: string[]) {
         .object({
           clientId: z.string().uuid(),
           consent: z.literal(true),
+          mediaConsent: z.boolean().optional(),
           details: z.record(z.string().max(100), z.string().trim().max(300)),
         })
         .parse(await body(req));
@@ -62,6 +64,12 @@ export async function handleJoin(req: NextRequest, p: string[]) {
           exam: studentExam(exam),
         });
       }
+      if (exam.monitoring?.camera && !data.mediaConsent)
+        throw new ApiError(
+          400,
+          "Consent to the displayed camera and recording policy before starting.",
+        );
+      await assertRecordingPlan(exam.ownerId, exam.monitoring?.recording);
       const unfinishedFeedback = await (
         await db()
       )
@@ -104,6 +112,22 @@ export async function handleJoin(req: NextRequest, p: string[]) {
         marks: {},
         graded: false,
         remarks: "",
+        reviewIds: [],
+        ...(exam.monitoring?.camera
+          ? {
+              media: {
+                mode: exam.monitoring.recording
+                  ? ("recording" as const)
+                  : ("preview" as const),
+                consentAt: new Date().toISOString(),
+                recordAudio:
+                  exam.monitoring.recording && exam.monitoring.recordAudio,
+                state: "pending" as const,
+                uploadedClips: 0,
+                bytesReserved: 0,
+              },
+            }
+          : {}),
       };
       try {
         await (
