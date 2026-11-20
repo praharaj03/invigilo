@@ -47,7 +47,7 @@ Repository: https://github.com/praharaj03/invigilo (private, main branch).
 - [x] Add CI and enforce README updates for future repository changes.
 - [x] Document architecture, data model, API contracts, configuration, scaling assumptions, operations, and extension procedures in README.md.
 - [x] Verify the complete production flow, pagination behavior, and clean test-data removal using an isolated temporary database.
-- [ ] Push the finished scalability changes and inspect the GitHub CI result.
+- [x] Push the finished scalability changes and inspect the GitHub CI result: implementation 550fe21, Verify Invigilo run 44744995743 succeeded.
 
 ## Deployment prerequisite
 
