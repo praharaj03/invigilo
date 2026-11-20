@@ -5,6 +5,7 @@ import { clerkSetup, setupClerkTestingToken } from "@clerk/testing/playwright";
 import { createClerkClient } from "@clerk/backend";
 import { MongoClient } from "mongodb";
 import { mkdir } from "node:fs/promises";
+import { del } from "@vercel/blob";
 nextEnv.loadEnvConfig(process.cwd());
 if (!process.env.CLERK_SECRET_KEY?.startsWith("sk_test_"))
   throw new Error("This check only runs against a Clerk development instance.");
@@ -20,6 +21,11 @@ const addresses = [
   `${run}-student+clerk_test@example.com`,
 ];
 const testUsers = [];
+const png = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aVh0AAAAASUVORK5CYII=",
+  "base64",
+);
+let imageUrl;
 const browser = await chromium.launch({ channel: "msedge", headless: true });
 const base = process.env.TEST_BASE_URL || "http://localhost:3000";
 async function signup(role, address) {
@@ -105,6 +111,26 @@ try {
     .getByLabel("Question *", { exact: true })
     .fill("Which structure uses FIFO?");
   await teacher.page.getByLabel("Correct answer 2 for question 1").check();
+  if (process.env.BLOB_READ_WRITE_TOKEN) {
+    const response = teacher.page.waitForResponse(
+      (r) => r.url().endsWith("/api/files") && r.request().method() === "POST",
+    );
+    await teacher.page
+      .locator("input[type=file]")
+      .setInputFiles({
+        name: "diagram.png",
+        mimeType: "image/png",
+        buffer: png,
+      });
+    const uploaded = await response;
+    expect(uploaded.status()).toBe(201);
+    imageUrl = (await uploaded.json()).url;
+    expect(imageUrl).toMatch(/^\/api\/files\//);
+    await teacher.page.waitForFunction(() => {
+      const img = document.querySelector(".image-preview img");
+      return img?.complete && img.naturalWidth > 0;
+    });
+  }
   await teacher.page
     .getByRole("button", { name: "Save draft", exact: true })
     .click();
@@ -120,10 +146,17 @@ try {
     options: [],
     explanation: "Look for LIFO and FIFO.",
   };
+  const fileQuestion = {
+    id: crypto.randomUUID(),
+    type: "file",
+    prompt: "Attach your notes.",
+    points: 2,
+    options: [],
+  };
   exam = await request(teacher.page, `/api/exams/${exam.id}`, "PATCH", {
     ...exam,
     duration: 3,
-    questions: [...exam.questions, extra],
+    questions: [...exam.questions, extra, ...(imageUrl ? [fileQuestion] : [])],
     fields: [{ id: crypto.randomUUID(), label: "Student ID", required: true }],
     status: "published",
     startsAt: new Date(Date.now() - 60000).toISOString(),
@@ -138,17 +171,47 @@ try {
   const student = await signup("student", addresses[1]);
   const denied = await student.page.request.get(`${base}/api/exams/${exam.id}`);
   expect(denied.status()).toBe(403);
+  if (imageUrl)
+    expect((await student.page.request.get(base + imageUrl)).status()).toBe(
+      404,
+    );
   await student.page.goto(`${base}/join/${exam.code}`);
   await student.page.getByLabel("Student ID").fill("E2E-001");
   await student.page.getByRole("checkbox").check();
   await student.page.getByRole("button", { name: "Begin exam" }).click();
   await student.page.waitForURL(/\/exam\//, { timeout: 20000 });
+  if (imageUrl) {
+    await student.page.waitForFunction(() => {
+      const img = document.querySelector(".question-image");
+      return img?.complete && img.naturalWidth > 0;
+    });
+    expect((await student.page.request.get(base + imageUrl)).status()).toBe(
+      200,
+    );
+  }
   const attemptId = new URL(student.page.url()).pathname.split("/").pop();
   await student.page.getByText("Option B", { exact: true }).click();
   await student.page.getByRole("button", { name: "Next question" }).click();
   await student.page
     .getByLabel("Your answer", { exact: true })
     .fill("A stack uses LIFO. A queue uses FIFO.");
+  if (imageUrl) {
+    await student.page.getByRole("button", { name: "Next question" }).click();
+    const upload = student.page.waitForResponse(
+      (r) => r.url().endsWith("/api/files") && r.request().method() === "POST",
+    );
+    await student.page
+      .locator("input[type=file]")
+      .setInputFiles({
+        name: "notes.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from("My answer notes: FIFO queues and LIFO stacks."),
+      });
+    expect((await upload).status()).toBe(201);
+    await expect(
+      student.page.getByText("Response attached", { exact: true }),
+    ).toBeVisible();
+  }
   const detail = await request(student.page, `/api/attempts/${attemptId}`);
   expect(JSON.stringify(detail.exam)).not.toContain("correctAnswers");
   expect(JSON.stringify(detail.exam)).not.toContain("Look for LIFO");
@@ -182,6 +245,17 @@ try {
     "1",
   );
   await teacher.page.getByLabel("Marks for question 2").fill("3");
+  if (imageUrl) {
+    await teacher.page.getByLabel("Marks for question 3").fill("2");
+    const link = teacher.page.getByRole("link", {
+      name: "Open response attachment",
+    });
+    expect(
+      (
+        await teacher.page.request.get(base + (await link.getAttribute("href")))
+      ).status(),
+    ).toBe(200);
+  }
   await teacher.page
     .getByLabel("Remarks for this student")
     .fill("Clear examples. Keep practicing.");
@@ -195,7 +269,9 @@ try {
     teacher.page.getByRole("button", { name: "Hide results", exact: true }),
   ).toBeVisible();
   await student.page.goto(`${base}/workspace?tab=results`);
-  await expect(student.page.getByText("4 / 5", { exact: true })).toBeVisible();
+  await expect(
+    student.page.getByText(imageUrl ? "6 / 7" : "4 / 5", { exact: true }),
+  ).toBeVisible();
   await expect(
     student.page.getByText("Clear examples. Keep practicing.", { exact: true }),
   ).toBeVisible();
@@ -216,6 +292,18 @@ try {
       passed: true,
     }),
   );
+  if (imageUrl) {
+    const anonymous = await browser.newContext();
+    expect((await anonymous.request.get(base + imageUrl)).status()).toBe(401);
+    await anonymous.close();
+    console.log(
+      JSON.stringify({
+        stage:
+          "private Blob question image + student file response + authorized teacher download + access denial",
+        passed: true,
+      }),
+    );
+  }
   console.log(
     JSON.stringify({
       stage:
@@ -305,6 +393,12 @@ try {
         .collection("exams")
         .find({ ownerId: user.id })
         .toArray();
+      const files = await database
+        .collection("files")
+        .find({ ownerId: user.id })
+        .toArray();
+      for (const file of files) await del(file.url);
+      await database.collection("files").deleteMany({ ownerId: user.id });
       await database.collection("attempts").deleteMany({
         $or: [
           { studentId: user.id },

@@ -18,14 +18,18 @@
 - [x] Rename interface, metadata, guide, package, and documentation to Invigilo.
 - [x] Pin tested dependency versions and resolve production dependency audit findings (zero vulnerabilities).
 - [x] Run final production build after branding/auth updates.
-- [ ] Verify a real private Blob upload/download after BLOB_READ_WRITE_TOKEN is provided.
+- [x] Verify real private Blob question images, student attachments, teacher downloads, and access restrictions.
+- [x] Create a dedicated private invigilo-uploads Blob store in Mumbai (bom1).
+- [x] Refresh the expired Vercel CLI session, connect the store to Invigilo's Development environment, and save its token in ignored .env.local.
+- [x] Replace Clerk's automatic stock security modal with Invigilo's own verification screen while retaining challenge proof checks.
+- [x] Check custom verification on desktop/mobile, including script-load failure and retry without disabling protection.
 - [x] Create a private GitHub repository and push the main branch.
 
 Repository: https://github.com/praharaj03/invigilo (private, main branch).
 
 ## Deployment prerequisite
 
-Clerk and MongoDB credentials are configured in ignored .env.local; both connections and the complete live exam flow have been verified. Add BLOB_READ_WRITE_TOKEN for a private Vercel Blob store to enable and verify image/response uploads. The existing configured MongoDB database name is preserved. Native MongoDB connections require a Node.js host such as Vercel; Sites' Cloudflare Worker runtime cannot host this backend. No external deployment has been created.
+Clerk, MongoDB, and private Blob credentials are configured in ignored .env.local; the complete live flow including uploads has been verified. The private invigilo-uploads store (bom1) is linked to the Development environment of the Vercel project invigilo. The existing MongoDB database name is preserved. Native MongoDB connections require a Node.js host such as Vercel; Sites' Cloudflare Worker runtime cannot host this backend. No external deployment has been created.
 
 ## Verification evidence
 
@@ -36,3 +40,5 @@ Clerk and MongoDB credentials are configured in ignored .env.local; both connect
 - Live workflow: custom sign-up and email verification → teacher/student onboarding → exam authoring → MongoDB persistence → publishing → student join → timed MCQ/written responses → submission → mandatory feedback → teacher grading → result release → mobile student results.
 - Security browser checks: F12 at the configured warning threshold terminates the attempt; losing connectivity ends the local attempt and persists termination on reconnection.
 - Sign-up validation in Chrome without test bypass: displays Clerk's exact minimum-length and compromised-password errors.
+- Private uploads: real teacher question image and student TXT response; authorized rendering/download; unrelated student receives 404 and signed-out access receives 401. Uploaded test files and records removed.
+- Custom security challenge: Invigilo's own inline verification card, no stock Clerk modal or UI bundle, retry after a blocked challenge script, no page errors or mobile overflow.

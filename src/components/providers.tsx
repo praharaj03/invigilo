@@ -97,7 +97,11 @@ function AppProvider({ children }: { children: React.ReactNode }) {
 }
 export function Providers({ children }: { children: React.ReactNode }) {
   const content = <AppProvider>{children}</AppProvider>;
-  return CLERK_ENABLED ? <ClerkProvider>{content}</ClerkProvider> : content;
+  return CLERK_ENABLED ? (
+    <ClerkProvider prefetchUI={false}>{content}</ClerkProvider>
+  ) : (
+    content
+  );
 }
 export function AccountButton() {
   const { user } = useApp();

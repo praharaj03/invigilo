@@ -15,6 +15,7 @@
     "format": "prettier --write src tests scripts *.ts *.json README.md task.md"
   },
   "dependencies": {
+    "@clerk/shared": "4.48.1",
     "@clerk/nextjs": "7.10.5",
     "@vercel/blob": "2.9.0",
     "lucide-react": "1.77.0",

@@ -6054,4 +6054,106 @@ code {
   }
 }
 
-.auth-field-error{font-size:12px;line-height:1.7;color:#b35353}.auth-password-hint{font-size:11px;line-height:1.7;color:#8d839a}.sidebar-profile>span:last-child{min-width:0;flex:1}.sidebar-profile b,.sidebar-profile small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.auth-field-error {
+  font-size: 12px;
+  line-height: 1.7;
+  color: #b35353;
+}
+.auth-password-hint {
+  font-size: 11px;
+  line-height: 1.7;
+  color: #8d839a;
+}
+.sidebar-profile > span:last-child {
+  min-width: 0;
+  flex: 1;
+}
+.sidebar-profile b,
+.sidebar-profile small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.auth-verification .verification-emblem {
+  display: grid;
+  place-items: center;
+  width: 74px;
+  height: 74px;
+  border-radius: 24px;
+  background: #f0edff;
+  color: var(--purple);
+  margin: 24px 0;
+}
+.auth-verification h1 {
+  font-size: 34px;
+}
+.auth-verification > p {
+  margin-bottom: 28px;
+}
+.verification-check-area {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #faf9fe;
+  padding: 24px 17px;
+  min-height: 150px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 14px;
+}
+.verification-progress {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  gap: 13px;
+  color: var(--purple);
+  text-align: center;
+}
+.verification-progress > b {
+  font-size: 14px;
+  color: var(--ink);
+  font-weight: 600;
+}
+.verification-progress > span {
+  font-size: 12px;
+  color: var(--muted);
+}
+.verification-widget {
+  max-width: 100%;
+  overflow: hidden;
+}
+.verification-widget:empty {
+  display: none;
+}
+.verification-details {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 20px 0 25px;
+  color: #82798e;
+  font-size: 11px;
+}
+.verification-details > span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.verification-details svg {
+  color: var(--teal);
+}
+.verification-back {
+  display: flex;
+  justify-content: center;
+  margin: 22px auto 0;
+  font-size: 12px;
+}
+.verification-check-area .auth-error {
+  margin: 0;
+}
+.verification-check-area.has-widget {
+  background: #fff;
+  min-height: 100px;
+}

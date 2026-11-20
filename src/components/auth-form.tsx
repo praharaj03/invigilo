@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useAuth, useSignIn, useSignUp } from "@clerk/nextjs";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   BookOpen,
@@ -16,6 +16,7 @@ import {
 import { CLERK_ENABLED, DEMO } from "@/lib/config";
 import { authErrorMessage } from "@/lib/auth-errors";
 import { Logo, Spinner } from "./ui";
+import { AuthVerification } from "./auth-verification";
 export function AuthForm({ signup = false }: { signup?: boolean }) {
   return (
     <div className="custom-auth">
@@ -111,6 +112,11 @@ function LiveAuth({ signup }: { signup: boolean }) {
   const [busy, setBusy] = useState(false);
   const [cooldown, setCooldown] = useState(0);
   const [error, setError] = useState("");
+  const [verifying, setVerifying] = useState(false);
+  const pendingVerification = useRef<{
+    resolve: () => void;
+    reject: (error: Error) => void;
+  } | null>(null);
   const router = useRouter();
   const search = useSearchParams();
   const rawRedirect = search.get("redirect_url") || "/workspace";
@@ -129,14 +135,29 @@ function LiveAuth({ signup }: { signup: boolean }) {
       return () => clearTimeout(timer);
     }
   }, [cooldown]);
-  const check = (result: {
+  useEffect(
+    () => () => {
+      pendingVerification.current?.reject(
+        new Error("Verification was interrupted."),
+      );
+      pendingVerification.current = null;
+    },
+    [],
+  );
+  const check = async (result: {
     error: { longMessage?: string; message?: string } | null;
   }) => {
     if (result.error) throw new Error(authErrorMessage(result.error));
+    const resource = signup ? signUp : signIn;
+    if (resource.protectCheck)
+      await new Promise<void>((resolve, reject) => {
+        pendingVerification.current = { resolve, reject };
+        setVerifying(true);
+      });
   };
   async function complete(kind: "signin" | "signup") {
     const resource = kind === "signup" ? signUp : signIn;
-    check(
+    await check(
       await resource.finalize({
         navigate: ({ session, decorateUrl }) => {
           if (session?.currentTask) {
@@ -159,7 +180,7 @@ function LiveAuth({ signup }: { signup: boolean }) {
       if (
         signIn.supportedSecondFactors?.some((f) => f.strategy === "email_code")
       ) {
-        check(await signIn.mfa.sendEmailCode());
+        await check(await signIn.mfa.sendEmailCode());
         setMfaType("email");
         setCooldown(30);
       } else if (
@@ -176,7 +197,7 @@ function LiveAuth({ signup }: { signup: boolean }) {
       return;
     }
     if (signIn.status === "needs_first_factor") {
-      check(await signIn.emailCode.sendCode({ emailAddress: email }));
+      await check(await signIn.emailCode.sendCode({ emailAddress: email }));
       setStep("verify_signin");
       setCooldown(30);
       return;
@@ -191,7 +212,7 @@ function LiveAuth({ signup }: { signup: boolean }) {
     setError("");
     try {
       if (step === "credentials" && signup) {
-        check(
+        await check(
           await signUp.password({
             emailAddress: email,
             password,
@@ -204,27 +225,27 @@ function LiveAuth({ signup }: { signup: boolean }) {
             throw new Error(
               `Account setup needs these fields enabled in this form: ${signUp.missingFields.join(", ")}. Configure Clerk for email/password sign-up with name optional.`,
             );
-          check(await signUp.verifications.sendEmailCode());
+          await check(await signUp.verifications.sendEmailCode());
           setStep("verify_signup");
           setCooldown(30);
           setPassword("");
         }
       } else if (step === "credentials") {
-        check(await signIn.password({ emailAddress: email, password }));
+        await check(await signIn.password({ emailAddress: email, password }));
         await afterSignIn();
         setPassword("");
       } else if (step === "verify_signup") {
-        check(await signUp.verifications.verifyEmailCode({ code }));
+        await check(await signUp.verifications.verifyEmailCode({ code }));
         if (signUp.status === "complete") await complete("signup");
         else
           throw new Error(
             "Your account needs additional information. Check the sign-up settings in Clerk.",
           );
       } else if (step === "verify_signin") {
-        check(await signIn.emailCode.verifyCode({ code }));
+        await check(await signIn.emailCode.verifyCode({ code }));
         await afterSignIn();
       } else if (step === "mfa") {
-        check(
+        await check(
           await (mfaType === "email"
             ? signIn.mfa.verifyEmailCode({ code })
             : mfaType === "totp"
@@ -233,16 +254,16 @@ function LiveAuth({ signup }: { signup: boolean }) {
         );
         await afterSignIn();
       } else if (step === "reset_email") {
-        check(await signIn.create({ identifier: email }));
-        check(await signIn.resetPasswordEmailCode.sendCode());
+        await check(await signIn.create({ identifier: email }));
+        await check(await signIn.resetPasswordEmailCode.sendCode());
         setStep("reset_code");
         setCooldown(30);
       } else if (step === "reset_code") {
-        check(await signIn.resetPasswordEmailCode.verifyCode({ code }));
+        await check(await signIn.resetPasswordEmailCode.verifyCode({ code }));
         setStep("new_password");
         setPassword("");
       } else if (step === "new_password") {
-        check(
+        await check(
           await signIn.resetPasswordEmailCode.submitPassword({
             password,
             signOutOfOtherSessions: true,
@@ -260,7 +281,7 @@ function LiveAuth({ signup }: { signup: boolean }) {
     setBusy(true);
     setError("");
     try {
-      check(
+      await check(
         await (step === "verify_signup"
           ? signUp.verifications.sendEmailCode()
           : step === "mfa"
@@ -277,6 +298,29 @@ function LiveAuth({ signup }: { signup: boolean }) {
     }
   }
   if (!isLoaded || isSignedIn) return <Spinner />;
+  if (verifying)
+    return (
+      <AuthVerification
+        resource={signup ? signUp : signIn}
+        signup={signup}
+        onResolved={() => {
+          const pending = pendingVerification.current;
+          pendingVerification.current = null;
+          setVerifying(false);
+          pending?.resolve();
+        }}
+        onCancel={() => {
+          const pending = pendingVerification.current;
+          pendingVerification.current = null;
+          setVerifying(false);
+          pending?.reject(
+            new Error(
+              "Verification wasn’t completed. Please try again when you’re ready.",
+            ),
+          );
+        }}
+      />
+    );
   const codeStep = [
     "verify_signup",
     "verify_signin",
