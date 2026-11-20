@@ -37,7 +37,7 @@ Repository: https://github.com/praharaj03/invigilo (private, main branch).
 - [x] Recover MongoDB connection/index initialization after transient failures; reuse the date formatter and extract shared editor defaults/share dialog.
 - [x] Verify summary permissions, grading counts, expired attempts, desktop/mobile UI, and the complete live exam flow.
 - [x] Pass TypeScript, unit tests, and production build; verify the final database, users, and Blob are empty after tests.
-- [ ] Push the optimized code to GitHub.
+- [x] Push the optimized code to GitHub (implementation commit 6b85342).
 
 ## Deployment prerequisite
 
