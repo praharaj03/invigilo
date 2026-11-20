@@ -79,6 +79,8 @@ The database stores file metadata and references. Downloads pass through `/api/f
 - Required overall experience and ease ratings after every completed/terminated exam; optional comments. Pending feedback is shown in the workspace and blocks starting another exam.
 - Isolated browser-only sample workspace using `NEXT_PUBLIC_DEMO_MODE=true`. Live APIs reject access while demo mode is enabled.
 
+The live teacher dashboard loads one compact exam summary instead of downloading questions and every student's answers to calculate counts. Submission totals are aggregated in MongoDB after reconciling expired attempts. Student result lookups and question image validation use batch queries, with indexes for workspace lists, submissions, and private image access. Demo modules load only when demo mode is enabled; opening the live app removes its old browser demo cache.
+
 ## Proctoring behavior and limits
 
 Teachers configure focus/tab monitoring, fullscreen, clipboard restrictions, question shuffling, and a 1–5 violation threshold. Common inspect, source, save, and print shortcuts are intercepted. Offline events and page exits end the exam. Heartbeats save every eight seconds; an absent heartbeat for **35 seconds** terminates an attempt when it is next accessed by either the student or teacher. There is no background scheduler; stored status is reconciled on access. Deadlines are enforced by the server and capped by the exam closing time.
@@ -111,6 +113,8 @@ node scripts/live-flow-check.mjs
 ```
 
 This creates **reserved Clerk test email accounts** (no emails sent), tests custom sign-up/email verification and role onboarding, creates/publishes an exam, submits MCQ and essay answers, completes feedback, grades/releases results, and checks the mobile result view. It deletes only this run's tagged test accounts and corresponding MongoDB records. Screenshots are saved to ignored `artifacts/`.
+
+The workflow also checks summary permissions, grading counts, and deadline/heartbeat reconciliation. Both workflow and browser scripts accept `TEST_BASE_URL` to target a local production build on another port. Start that server with `--hostname 0.0.0.0` when testing through `localhost`.
 
 When Blob is configured, the same check also uploads a real question image and student response file, confirms authorized downloads and access denial, and removes only the uploaded test files afterward.
 

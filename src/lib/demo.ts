@@ -6,13 +6,9 @@ import {
   studentExam,
 } from "./exam-logic";
 import { examSchema, feedbackSchema } from "./validation";
-import {
-  totalPoints,
-  type Attempt,
-  type Exam,
-  type Profile,
-  type Question,
-} from "./types";
+import { newExam, newQuestion } from "./exam-defaults";
+import { examSummary } from "./exam-summary";
+import { totalPoints, type Attempt, type Exam, type Profile } from "./types";
 const KEY = "invigilo-demo-v1";
 const teacher: Profile = {
   id: "demo-teacher",
@@ -30,39 +26,6 @@ interface Store {
   exams: Exam[];
   attempts: Attempt[];
   role: "teacher" | "student";
-}
-export function newQuestion(): Question {
-  return {
-    id: crypto.randomUUID(),
-    type: "single",
-    prompt: "",
-    points: 1,
-    options: ["Option A", "Option B", "Option C", "Option D"],
-    correctAnswers: [],
-  };
-}
-export function newExam(
-  name = "",
-): Omit<Exam, "id" | "ownerId" | "code" | "createdAt" | "resultsPublished"> {
-  return {
-    title: "",
-    subject: "",
-    teacherName: name,
-    description: "",
-    duration: 30,
-    startsAt: new Date(Date.now() + 3_600_000).toISOString(),
-    endsAt: new Date(Date.now() + 7_200_000).toISOString(),
-    status: "draft" as Exam["status"],
-    questions: [newQuestion()],
-    fields: [] as Exam["fields"],
-    security: {
-      fullscreen: false,
-      strictFocus: true,
-      blockClipboard: true,
-      maxViolations: 3,
-      shuffle: false,
-    },
-  };
 }
 function seed(): Store {
   const q1 = {
@@ -212,6 +175,28 @@ export async function demoRequest(
     if (user.role !== "teacher")
       throw new Error("Switch to the teacher demo first.");
     if (p.length === 1 && method === "GET") return data.exams;
+    if (p[1] === "summary" && p.length === 2 && method === "GET") {
+      const exams = new Map(data.exams.map((exam) => [exam.id, exam]));
+      data.attempts = data.attempts.map((attempt) =>
+        enforceTime(attempt, exams.get(attempt.examId)!),
+      );
+      save(data);
+      const counts = new Map<
+        string,
+        { submittedCount: number; ungradedCount: number }
+      >();
+      for (const attempt of data.attempts) {
+        if (attempt.status === "active") continue;
+        const count = counts.get(attempt.examId) || {
+          submittedCount: 0,
+          ungradedCount: 0,
+        };
+        count.submittedCount++;
+        if (!attempt.graded) count.ungradedCount++;
+        counts.set(attempt.examId, count);
+      }
+      return data.exams.map((exam) => examSummary(exam, counts.get(exam.id)));
+    }
     if (p.length === 1 && method === "POST") {
       const validated = validateDemoExam(payload);
       const exam: Exam = {

@@ -2,13 +2,20 @@
 import { mkdir } from "node:fs/promises";
 await mkdir("artifacts", { recursive: true });
 const browser = await chromium.launch({ channel: "msedge", headless: true });
+const base = process.env.TEST_BASE_URL || "http://localhost:3000";
 try {
   const errors = [];
+  const scripts = new Set();
   const page = await browser.newPage({
     viewport: { width: 1440, height: 1000 },
   });
   page.on("pageerror", (error) => errors.push(error.message));
-  const response = await page.goto("http://localhost:3000", {
+  page.on("response", (response) => {
+    const path = new URL(response.url()).pathname;
+    if (path.startsWith("/_next/static/") && path.endsWith(".js"))
+      scripts.add(response.url());
+  });
+  const response = await page.goto(base, {
     waitUntil: "domcontentloaded",
   });
   console.log(
@@ -25,7 +32,7 @@ try {
     path: "artifacts/landing-desktop.png",
     fullPage: true,
   });
-  await page.goto("http://localhost:3000/sign-in", {
+  await page.goto(`${base}/sign-in`, {
     waitUntil: "domcontentloaded",
   });
   await page.getByLabel("Email address").waitFor({ timeout: 25000 });
@@ -45,7 +52,7 @@ try {
     path: "artifacts/sign-in-mobile.png",
     fullPage: true,
   });
-  await page.goto("http://localhost:3000", { waitUntil: "domcontentloaded" });
+  await page.goto(base, { waitUntil: "domcontentloaded" });
   await page.screenshot({
     path: "artifacts/landing-mobile.png",
     fullPage: true,
@@ -59,6 +66,36 @@ try {
       errors,
     }),
   );
+  await page.evaluate(() =>
+    localStorage.setItem("invigilo-demo-v1", "stale-demo"),
+  );
+  await page.goto(`${base}/workspace/new`, { waitUntil: "domcontentloaded" });
+  await page
+    .getByRole("heading", { name: "A focused space, just for you." })
+    .waitFor();
+  const demoStorage = await page.evaluate(() =>
+    localStorage.getItem("invigilo-demo-v1"),
+  );
+  const demoScripts = [];
+  for (const url of scripts) {
+    const response = await page.request.get(url);
+    if (!response.ok())
+      throw new Error(`Unable to inspect loaded script: ${url}`);
+    if ((await response.text()).includes("sarah@example.com"))
+      demoScripts.push(url);
+  }
+  console.log(
+    JSON.stringify({
+      page: "live workspace",
+      demoStorage,
+      loadedDemoScripts: demoScripts.length,
+      errors,
+    }),
+  );
+  if (demoStorage !== null || demoScripts.length || errors.length)
+    throw new Error(
+      "Live workspace contains demo storage/code or browser errors.",
+    );
 } finally {
   await browser.close();
 }

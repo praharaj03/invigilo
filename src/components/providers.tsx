@@ -11,7 +11,6 @@ import { usePathname } from "next/navigation";
 import { Check, LogOut, X } from "lucide-react";
 import { api } from "@/lib/client";
 import { CLERK_ENABLED, DEMO } from "@/lib/config";
-import { setDemoRole } from "@/lib/demo";
 import type { Profile, Role } from "@/lib/types";
 type AppContext = {
   user: Profile | null;
@@ -32,6 +31,15 @@ function AppProvider({ children }: { children: React.ReactNode }) {
     error: boolean;
   } | null>(null);
   const pathname = usePathname();
+  useEffect(() => {
+    if (!DEMO) {
+      try {
+        localStorage.removeItem("invigilo-demo-v1");
+      } catch {
+        // Some browsers disable local storage; live accounts do not depend on it.
+      }
+    }
+  }, []);
   const refresh = useCallback(async () => {
     try {
       const result = await api<{ profile: Profile | null }>("/api/session");
@@ -70,8 +78,11 @@ function AppProvider({ children }: { children: React.ReactNode }) {
         signedIn,
         loading,
         refresh,
-        switchRole: (role) => {
-          if (DEMO) setUser(setDemoRole(role));
+        switchRole: async (role) => {
+          if (DEMO) {
+            const { setDemoRole } = await import("@/lib/demo");
+            setUser(setDemoRole(role));
+          }
         },
         toast,
       }}

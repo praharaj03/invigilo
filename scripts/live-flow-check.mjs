@@ -115,13 +115,11 @@ try {
     const response = teacher.page.waitForResponse(
       (r) => r.url().endsWith("/api/files") && r.request().method() === "POST",
     );
-    await teacher.page
-      .locator("input[type=file]")
-      .setInputFiles({
-        name: "diagram.png",
-        mimeType: "image/png",
-        buffer: png,
-      });
+    await teacher.page.locator("input[type=file]").setInputFiles({
+      name: "diagram.png",
+      mimeType: "image/png",
+      buffer: png,
+    });
     const uploaded = await response;
     expect(uploaded.status()).toBe(201);
     imageUrl = (await uploaded.json()).url;
@@ -200,13 +198,11 @@ try {
     const upload = student.page.waitForResponse(
       (r) => r.url().endsWith("/api/files") && r.request().method() === "POST",
     );
-    await student.page
-      .locator("input[type=file]")
-      .setInputFiles({
-        name: "notes.txt",
-        mimeType: "text/plain",
-        buffer: Buffer.from("My answer notes: FIFO queues and LIFO stacks."),
-      });
+    await student.page.locator("input[type=file]").setInputFiles({
+      name: "notes.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("My answer notes: FIFO queues and LIFO stacks."),
+    });
     expect((await upload).status()).toBe(201);
     await expect(
       student.page.getByText("Response attached", { exact: true }),
@@ -239,6 +235,24 @@ try {
   const before = await request(student.page, "/api/attempts");
   expect(before[0].score).toBeUndefined();
   expect(before[0].marks).toEqual({});
+  const pendingSummary = await request(teacher.page, "/api/exams/summary");
+  expect(pendingSummary.find((item) => item.id === exam.id)).toEqual({
+    id: exam.id,
+    title: exam.title,
+    subject: exam.subject,
+    code: exam.code,
+    duration: exam.duration,
+    startsAt: exam.startsAt,
+    endsAt: exam.endsAt,
+    status: exam.status,
+    questionCount: exam.questions.length,
+    totalPoints: imageUrl ? 7 : 5,
+    submittedCount: 1,
+    ungradedCount: 1,
+  });
+  expect(
+    (await student.page.request.get(`${base}/api/exams/summary`)).status(),
+  ).toBe(403);
   await teacher.page.goto(`${base}/workspace/exams/${exam.id}/submissions`);
   await teacher.page.getByRole("button", { name: "Mark answers" }).click();
   await expect(teacher.page.getByLabel("Marks for question 1")).toHaveValue(
@@ -268,6 +282,30 @@ try {
   await expect(
     teacher.page.getByRole("button", { name: "Hide results", exact: true }),
   ).toBeVisible();
+  const gradedSummary = await request(teacher.page, "/api/exams/summary");
+  expect(gradedSummary.find((item) => item.id === exam.id).ungradedCount).toBe(
+    0,
+  );
+  const dashboardRequests = [];
+  const trackDashboard = (req) => {
+    const path = new URL(req.url()).pathname;
+    if (path.startsWith("/api/exams")) dashboardRequests.push(path);
+  };
+  teacher.page.on("request", trackDashboard);
+  await teacher.page.goto(`${base}/workspace`);
+  await expect(
+    teacher.page.getByRole("link", { name: exam.title, exact: true }),
+  ).toBeVisible();
+  teacher.page.off("request", trackDashboard);
+  expect(dashboardRequests.length).toBeGreaterThan(0);
+  expect([...new Set(dashboardRequests)]).toEqual(["/api/exams/summary"]);
+  console.log(
+    JSON.stringify({
+      stage:
+        "dashboard uses summary endpoint only; accurate grading counts without question/answer payloads",
+      passed: true,
+    }),
+  );
   await student.page.goto(`${base}/workspace?tab=results`);
   await expect(
     student.page.getByText(imageUrl ? "6 / 7" : "4 / 5", { exact: true }),
@@ -369,6 +407,63 @@ try {
   console.log(
     JSON.stringify({
       stage: "F12 violation threshold + offline termination and reconnection",
+      passed: true,
+    }),
+  );
+  const expiryExam = await policyExam("summary expiry", 3);
+  const fixtures = [
+    {
+      studentId: `${run}-deadline`,
+      deadline: new Date(Date.now() - 1000).toISOString(),
+      lastSeen: new Date().toISOString(),
+    },
+    {
+      studentId: `${run}-heartbeat`,
+      deadline: new Date(Date.now() + 120000).toISOString(),
+      lastSeen: new Date(Date.now() - 60000).toISOString(),
+    },
+    {
+      studentId: `${run}-active`,
+      deadline: new Date(Date.now() + 120000).toISOString(),
+      lastSeen: new Date(Date.now() + 60000).toISOString(),
+    },
+  ].map((fixture) => ({
+    ...detail.attempt,
+    ...fixture,
+    id: crypto.randomUUID(),
+    examId: expiryExam.id,
+    answers: { [expiryExam.questions[0].id]: "Option B" },
+  }));
+  await database.collection("attempts").insertMany(fixtures);
+  const expirySummary = await request(teacher.page, "/api/exams/summary");
+  expect(expirySummary.find((item) => item.id === expiryExam.id)).toMatchObject(
+    { submittedCount: 2, ungradedCount: 0 },
+  );
+  const saved = await database
+    .collection("attempts")
+    .find({ examId: expiryExam.id })
+    .toArray();
+  expect(
+    saved.find((item) => item.studentId.endsWith("-deadline")),
+  ).toMatchObject({
+    status: "submitted",
+    reason: "Time limit reached",
+    score: 1,
+  });
+  expect(
+    saved.find((item) => item.studentId.endsWith("-heartbeat")),
+  ).toMatchObject({
+    status: "terminated",
+    reason: "Connection heartbeat lost",
+    score: 1,
+  });
+  expect(saved.find((item) => item.studentId.endsWith("-active")).status).toBe(
+    "active",
+  );
+  console.log(
+    JSON.stringify({
+      stage:
+        "summary finalizes expired deadlines and heartbeats, preserves active attempts, and counts auto-graded MCQs",
       passed: true,
     }),
   );

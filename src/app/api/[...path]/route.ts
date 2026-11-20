@@ -9,9 +9,11 @@ import {
   cleanAnswers,
   enforceTime,
   finalize,
+  HEARTBEAT_TIMEOUT,
   studentAttempt,
   studentExam,
 } from "@/lib/exam-logic";
+import { examSummary } from "@/lib/exam-summary";
 import {
   totalPoints,
   type Attempt,
@@ -103,23 +105,80 @@ async function checkTime(attempt: Attempt, exam: Exam) {
   return attempt;
 }
 async function verifyImages(exam: Pick<Exam, "questions">, ownerId: string) {
-  for (const q of exam.questions)
-    if (q.image) {
-      const file = await (
-        await db()
-      )
-        .collection<FileRecord>("files")
-        .findOne({
-          id: q.image.split("/").pop(),
-          ownerId,
-          attemptId: { $exists: false },
-        });
-      if (!file || !file.contentType.startsWith("image/"))
-        throw new ApiError(
-          400,
-          "Question image does not belong to your account.",
-        );
-    }
+  const ids = [
+    ...new Set(
+      exam.questions.flatMap((q) =>
+        q.image ? [q.image.split("/").pop()!] : [],
+      ),
+    ),
+  ];
+  if (!ids.length) return;
+  const files = await (
+    await db()
+  )
+    .collection<FileRecord>("files")
+    .find(
+      { id: { $in: ids }, ownerId, attemptId: { $exists: false } },
+      { projection: { id: 1, contentType: 1 } },
+    )
+    .toArray();
+  const valid = new Set(
+    files
+      .filter((file) => file.contentType.startsWith("image/"))
+      .map((file) => file.id),
+  );
+  if (ids.some((id) => !valid.has(id)))
+    throw new ApiError(400, "Question image does not belong to your account.");
+}
+async function teacherSummary(ownerId: string) {
+  const database = await db();
+  const exams = await database
+    .collection<Exam>("exams")
+    .find({ ownerId }, { projection: { _id: 0 } })
+    .sort({ createdAt: -1 })
+    .toArray();
+  if (!exams.length) return [];
+  const byId = new Map(exams.map((exam) => [exam.id, exam]));
+  const examIds = [...byId.keys()];
+  const attempts = database.collection<Attempt>("attempts");
+  const now = Date.now();
+  // Only expired active attempts need their answers loaded for final grading.
+  const expired = await attempts
+    .find(
+      {
+        examId: { $in: examIds },
+        status: "active",
+        $or: [
+          { deadline: { $lte: new Date(now).toISOString() } },
+          {
+            lastSeen: { $lt: new Date(now - HEARTBEAT_TIMEOUT).toISOString() },
+          },
+        ],
+      },
+      { projection: { _id: 0 } },
+    )
+    .toArray();
+  await Promise.all(
+    expired.map((attempt) => checkTime(attempt, byId.get(attempt.examId)!)),
+  );
+  const counts = await attempts
+    .aggregate<{
+      _id: string;
+      submittedCount: number;
+      ungradedCount: number;
+    }>([
+      { $match: { examId: { $in: examIds }, status: { $ne: "active" } } },
+      {
+        $group: {
+          _id: "$examId",
+          submittedCount: { $sum: 1 },
+          ungradedCount: { $sum: { $cond: ["$graded", 0, 1] } },
+        },
+      },
+    ])
+    .toArray();
+  const byExam = new Map(counts.map((count) => [count._id, count]));
+  return exams.map((exam) => examSummary(exam, byExam.get(exam.id)));
 }
 async function dispatch(
   req: NextRequest,
@@ -161,6 +220,8 @@ async function dispatch(
     if (p[0] === "exams") {
       const user = await profile("teacher");
       const collection = (await db()).collection<Exam>("exams");
+      if (p.length === 2 && p[1] === "summary" && method === "GET")
+        return json(await teacherSummary(user.id));
       if (p.length === 1 && method === "GET")
         return json(
           await collection
@@ -342,10 +403,25 @@ async function dispatch(
           .find({ studentId: user.id }, { projection: { _id: 0 } })
           .sort({ startedAt: -1 })
           .toArray();
+        const exams = await (
+          await db()
+        )
+          .collection<Exam>("exams")
+          .find(
+            {
+              id: {
+                $in: [...new Set(attempts.map((attempt) => attempt.examId))],
+              },
+            },
+            { projection: { _id: 0 } },
+          )
+          .toArray();
+        const byId = new Map(exams.map((exam) => [exam.id, exam]));
         return json(
           await Promise.all(
             attempts.map(async (a) => {
-              const exam = await getExam(a.examId);
+              const exam = byId.get(a.examId);
+              if (!exam) throw new ApiError(404, "Exam not found.");
               return {
                 ...studentAttempt(
                   await checkTime(a, exam),

@@ -27,6 +27,18 @@
 
 Repository: https://github.com/praharaj03/invigilo (private, main branch).
 
+## Data reset and optimization
+
+- [x] Audit the configured Invigilo database, Clerk development users, and private uploads store.
+- [x] Clear all four app collections while retaining indexes: removed two profiles and one exam. Clerk and Blob were already empty.
+- [x] Clear stale browser demo storage when the live app opens; keep demo modules out of the initial live bundle.
+- [x] Replace dashboard per-exam response downloads with one summary endpoint containing counts and exam metadata.
+- [x] Batch question image validation and student result exam lookups; add indexes for workspace, submissions, and private image access.
+- [x] Recover MongoDB connection/index initialization after transient failures; reuse the date formatter and extract shared editor defaults/share dialog.
+- [x] Verify summary permissions, grading counts, expired attempts, desktop/mobile UI, and the complete live exam flow.
+- [x] Pass TypeScript, unit tests, and production build; verify the final database, users, and Blob are empty after tests.
+- [ ] Push the optimized code to GitHub.
+
 ## Deployment prerequisite
 
 Clerk, MongoDB, and private Blob credentials are configured in ignored .env.local; the complete live flow including uploads has been verified. The private invigilo-uploads store (bom1) is linked to the Development environment of the Vercel project invigilo. The existing MongoDB database name is preserved. Native MongoDB connections require a Node.js host such as Vercel; Sites' Cloudflare Worker runtime cannot host this backend. No external deployment has been created.
@@ -34,7 +46,7 @@ Clerk, MongoDB, and private Blob credentials are configured in ignored .env.loca
 ## Verification evidence
 
 - TypeScript: passed.
-- Unit tests: 25 passed across grading, server timing, answer validation/redaction, browser demo, and Clerk error handling.
+- Unit tests: 26 passed across grading, server timing, answer validation/redaction, browser demo summaries, and Clerk error handling.
 - Production dependency audit: zero vulnerabilities.
 - Desktop/mobile browser checks: no page errors or horizontal page overflow; custom authentication has no stock Clerk UI.
 - Live workflow: custom sign-up and email verification → teacher/student onboarding → exam authoring → MongoDB persistence → publishing → student join → timed MCQ/written responses → submission → mandatory feedback → teacher grading → result release → mobile student results.
@@ -42,3 +54,5 @@ Clerk, MongoDB, and private Blob credentials are configured in ignored .env.loca
 - Sign-up validation in Chrome without test bypass: displays Clerk's exact minimum-length and compromised-password errors.
 - Private uploads: real teacher question image and student TXT response; authorized rendering/download; unrelated student receives 404 and signed-out access receives 401. Uploaded test files and records removed.
 - Custom security challenge: Invigilo's own inline verification card, no stock Clerk modal or UI bundle, retry after a blocked challenge script, no page errors or mobile overflow.
+- Optimized production workflow: dashboard requests only /api/exams/summary; correct submitted/review counts before and after grading; summary excludes question bodies/student responses; student access denied. Expired deadlines submit, lost heartbeats terminate, and healthy active attempts remain active.
+- Live browser: old demo localStorage removed, zero loaded demo scripts, no page errors. Final service inventory after test cleanup: profiles 0, exams 0, attempts 0, files 0, Clerk users 0, Blob objects 0.

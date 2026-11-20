@@ -24,7 +24,7 @@ import {
   X,
 } from "lucide-react";
 import { api, dateLabel, uploadFile } from "@/lib/client";
-import { newExam, newQuestion } from "@/lib/demo";
+import { newExam, newQuestion } from "@/lib/exam-defaults";
 import { DEMO } from "@/lib/config";
 import {
   QUESTION_TYPES,
@@ -37,7 +37,7 @@ import { examSchema } from "@/lib/validation";
 import { useApp } from "./providers";
 import { Shell } from "./shell";
 import { Badge, Spinner } from "./ui";
-import { ShareExam } from "./dashboard";
+import { ShareExam } from "./share-exam";
 type Editable = ReturnType<typeof newExam>;
 const localDate = (iso: string) => {
   const d = new Date(iso);

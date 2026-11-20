@@ -1,11 +1,13 @@
 import { DEMO } from "./config";
-import { demoRequest } from "./demo";
 export async function api<T>(
   path: string,
   method = "GET",
   data?: unknown,
 ): Promise<T> {
-  if (DEMO) return (await demoRequest(path, method, data)) as T;
+  if (DEMO) {
+    const { demoRequest } = await import("./demo");
+    return (await demoRequest(path, method, data)) as T;
+  }
   const res = await fetch(path, {
     method,
     credentials: "same-origin",
@@ -54,10 +56,10 @@ export async function uploadFile(
   if (!res.ok) throw new Error(value.error);
   return value.url as string;
 }
-export const dateLabel = (date: string) =>
-  new Intl.DateTimeFormat("en", {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(new Date(date));
+const dateFormatter = new Intl.DateTimeFormat("en", {
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+export const dateLabel = (date: string) => dateFormatter.format(new Date(date));

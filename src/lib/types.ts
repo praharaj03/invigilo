@@ -87,9 +87,25 @@ export interface StudentResult extends Attempt {
   totalPoints: number;
   resultsPublished: boolean;
 }
+export type ExamSummary = Pick<
+  Exam,
+  | "id"
+  | "title"
+  | "subject"
+  | "code"
+  | "duration"
+  | "startsAt"
+  | "endsAt"
+  | "status"
+> & {
+  questionCount: number;
+  totalPoints: number;
+  submittedCount: number;
+  ungradedCount: number;
+};
 export const totalPoints = (exam: Pick<Exam, "questions">) =>
   exam.questions.reduce((sum, q) => sum + q.points, 0);
-export function examState(exam: Exam) {
+export function examState(exam: Pick<Exam, "status" | "startsAt" | "endsAt">) {
   if (exam.status === "draft") return "Draft";
   if (Date.now() < new Date(exam.startsAt).getTime()) return "Scheduled";
   if (Date.now() > new Date(exam.endsAt).getTime()) return "Completed";

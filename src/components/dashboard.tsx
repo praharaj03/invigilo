@@ -9,7 +9,6 @@ import {
   ChevronRight,
   ClipboardList,
   Clock3,
-  Copy,
   GraduationCap,
   Layers3,
   Link2,
@@ -22,16 +21,11 @@ import {
   Sparkles,
 } from "lucide-react";
 import { api, dateLabel } from "@/lib/client";
-import {
-  type Attempt,
-  type Exam,
-  type StudentResult,
-  examState,
-  totalPoints,
-} from "@/lib/types";
+import { type ExamSummary, type StudentResult, examState } from "@/lib/types";
 import { useApp } from "./providers";
-import { Badge, Empty, Modal, Spinner } from "./ui";
+import { Badge, Empty, Spinner } from "./ui";
 import { Shell } from "./shell";
+import { ShareExam } from "./share-exam";
 function tone(state: string) {
   return (
     {
@@ -41,62 +35,6 @@ function tone(state: string) {
       Draft: "orange",
     } as Record<string, string>
   )[state];
-}
-export function ShareExam({ exam, close }: { exam: Exam; close: () => void }) {
-  const { toast } = useApp();
-  const link =
-    typeof window !== "undefined" ? `${location.origin}/join/${exam.code}` : "";
-  async function copy(value: string) {
-    try {
-      await navigator.clipboard.writeText(value);
-      toast("Copied to clipboard.");
-    } catch {
-      toast("Select and copy the link manually.", true);
-    }
-  }
-  return (
-    <Modal title="A simple way in." close={close}>
-      <p className="muted">
-        Share this exam with your students. They’ll sign in before joining.
-      </p>
-      {exam.status === "draft" && (
-        <div className="callout warning">
-          This exam is a draft. Publish it before students can use this code.
-        </div>
-      )}
-      <div className="share-code">
-        <span>EXAM CODE</span>
-        <strong>{exam.code}</strong>
-        <button
-          className="button secondary small"
-          onClick={() => copy(exam.code)}
-        >
-          <Copy size={15} />
-          Copy code
-        </button>
-      </div>
-      <label className="field">
-        <span>Exam link</span>
-        <div className="input-action">
-          <input value={link} readOnly aria-label="Exam share link" />
-          <button
-            className="icon-button"
-            aria-label="Copy exam link"
-            onClick={() => copy(link)}
-          >
-            <Copy size={18} />
-          </button>
-        </div>
-      </label>
-      <div className="mini-info">
-        <Clock3 size={17} />
-        {dateLabel(exam.startsAt)} — {dateLabel(exam.endsAt)}
-      </div>
-      <button className="button primary full" onClick={close}>
-        All set
-      </button>
-    </Modal>
-  );
 }
 function JoinBox() {
   const [code, setCode] = useState("");
@@ -117,7 +55,7 @@ function JoinBox() {
         <label className="field">
           <span>Exam code</span>
           <input
-            placeholder="e.g. DEMO2026"
+            placeholder="e.g. A8B2C4D6E0"
             autoComplete="off"
             value={code}
             minLength={6}
@@ -139,44 +77,40 @@ function JoinBox() {
 export function Dashboard() {
   const params = useSearchParams();
   const tab = params.get("tab") || "overview";
-  const { user, toast } = useApp();
-  const [exams, setExams] = useState<Exam[]>([]);
+  const { user } = useApp();
+  const userId = user?.id;
+  const role = user?.role;
+  const [exams, setExams] = useState<ExamSummary[]>([]);
   const [attempts, setAttempts] = useState<StudentResult[]>([]);
-  const [counts, setCounts] = useState<Record<string, Attempt[]>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("All exams");
-  const [share, setShare] = useState<Exam | null>(null);
+  const [share, setShare] = useState<ExamSummary | null>(null);
   const load = useCallback(async () => {
-    if (!user) return;
+    if (!userId) return;
     setLoading(true);
     setError("");
     try {
-      if (user.role === "teacher") {
-        const list = await api<Exam[]>("/api/exams");
-        setExams(list);
-        const submissions = await Promise.all(
-          list.map(
-            async (e) =>
-              [
-                e.id,
-                await api<Attempt[]>(`/api/exams/${e.id}/submissions`),
-              ] as const,
-          ),
-        );
-        setCounts(Object.fromEntries(submissions));
-      } else setAttempts(await api<StudentResult[]>("/api/attempts"));
+      if (role === "teacher")
+        setExams(await api<ExamSummary[]>("/api/exams/summary"));
+      else setAttempts(await api<StudentResult[]>("/api/attempts"));
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setLoading(false);
     }
-  }, [user]);
+  }, [userId, role]);
   useEffect(() => {
     void load();
   }, [load]);
-  const allAttempts = Object.values(counts).flat();
+  const totals = exams.reduce(
+    (counts, exam) => ({
+      submitted: counts.submitted + exam.submittedCount,
+      ungraded: counts.ungraded + exam.ungradedCount,
+    }),
+    { submitted: 0, ungraded: 0 },
+  );
   const filtered = exams.filter(
     (e) =>
       `${e.title} ${e.subject} ${e.code}`
@@ -245,20 +179,14 @@ export function Dashboard() {
                 <Stat
                   icon={<GraduationCap />}
                   label="Student submissions"
-                  value={
-                    allAttempts.filter((a) => a.status !== "active").length
-                  }
+                  value={totals.submitted}
                   note="Every effort, accounted for"
                   color="teal"
                 />
                 <Stat
                   icon={<CheckCheck />}
                   label="Ready for review"
-                  value={
-                    allAttempts.filter(
-                      (a) => a.status !== "active" && !a.graded,
-                    ).length
-                  }
+                  value={totals.ungraded}
                   note="Your feedback makes a difference"
                   color="orange"
                 />
@@ -326,9 +254,6 @@ export function Dashboard() {
               <div className="exam-grid">
                 {filtered.map((exam, i) => {
                   const state = examState(exam);
-                  const submitted = (counts[exam.id] || []).filter(
-                    (a) => a.status !== "active",
-                  );
                   return (
                     <article className="exam-card" key={exam.id}>
                       <div className="exam-card-top">
@@ -363,13 +288,13 @@ export function Dashboard() {
                       <div className="exam-card-meta">
                         <span>
                           <ClipboardList size={15} />
-                          {exam.questions.length} questions
+                          {exam.questionCount} questions
                         </span>
                         <span>
                           <Clock3 size={15} />
                           {exam.duration} min
                         </span>
-                        <span>{totalPoints(exam)} pts</span>
+                        <span>{exam.totalPoints} pts</span>
                       </div>
                       <div className="exam-card-schedule">
                         <Clock3 size={15} />
@@ -382,7 +307,7 @@ export function Dashboard() {
                       <div className="exam-card-bottom">
                         <span className="muted">
                           <GraduationCap size={16} />
-                          {submitted.length} submitted
+                          {exam.submittedCount} submitted
                         </span>
                         <div>
                           {tab === "results" ? (

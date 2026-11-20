@@ -9,10 +9,17 @@ export async function db() {
     throw new Error(
       "MongoDB is not configured. Add MONGODB_URI to .env.local.",
     );
-  globalDb.mongo ??= new MongoClient(process.env.MONGODB_URI, {
-    maxPoolSize: 10,
-    serverSelectionTimeoutMS: 8000,
-  }).connect();
+  if (!globalDb.mongo) {
+    const client = new MongoClient(process.env.MONGODB_URI, {
+      maxPoolSize: 10,
+      serverSelectionTimeoutMS: 8000,
+    });
+    globalDb.mongo = client.connect().catch(async (error) => {
+      globalDb.mongo = undefined;
+      await client.close().catch(() => {});
+      throw error;
+    });
+  }
   const database = (await globalDb.mongo).db(
     process.env.MONGODB_DB || "invigilo",
   );
@@ -22,13 +29,22 @@ export async function db() {
       database.collection("exams").createIndex({ id: 1 }, { unique: true }),
       database.collection("exams").createIndex({ code: 1 }, { unique: true }),
       database.collection("exams").createIndex({ ownerId: 1, createdAt: -1 }),
+      database.collection("exams").createIndex({ "questions.image": 1 }),
       database.collection("attempts").createIndex({ id: 1 }, { unique: true }),
       database
         .collection("attempts")
         .createIndex({ examId: 1, studentId: 1 }, { unique: true }),
+      database
+        .collection("attempts")
+        .createIndex({ studentId: 1, startedAt: -1 }),
+      database.collection("attempts").createIndex({ examId: 1, startedAt: -1 }),
+      database.collection("attempts").createIndex({ examId: 1, status: 1 }),
       database.collection("files").createIndex({ id: 1 }, { unique: true }),
     ]);
-  })();
+  })().catch((error) => {
+    globalDb.indexes = undefined;
+    throw error;
+  });
   await globalDb.indexes;
   return database;
 }
