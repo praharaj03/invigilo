@@ -7,6 +7,13 @@ import { MongoClient } from "mongodb";
 import { mkdir } from "node:fs/promises";
 import { del } from "@vercel/blob";
 nextEnv.loadEnvConfig(process.cwd());
+if (
+  process.env.TEST_ISOLATED_RUN !== "true" ||
+  !process.env.MONGODB_DB?.startsWith("invigilo_verify_")
+)
+  throw new Error(
+    "Use npm run test:e2e to run against an isolated verification database.",
+  );
 if (!process.env.CLERK_SECRET_KEY?.startsWith("sk_test_"))
   throw new Error("This check only runs against a Clerk development instance.");
 await clerkSetup();
@@ -58,7 +65,10 @@ async function signup(role, address) {
   }
   await page.getByLabel("Verification code").fill("424242");
   await page.getByRole("button", { name: "Verify & continue" }).click();
-  await page.waitForURL("**/workspace", { timeout: 30000 });
+  await page.waitForURL("**/workspace", {
+    waitUntil: "domcontentloaded",
+    timeout: 30000,
+  });
   const result = await clerk.users.getUserList({ emailAddress: [address] });
   const user = result.data[0];
   if (!user) throw new Error("Test account not found after verification.");
@@ -98,7 +108,9 @@ try {
     path: "artifacts/teacher-live-desktop.png",
     fullPage: true,
   });
-  await teacher.page.goto(`${base}/workspace/new`);
+  await teacher.page.goto(`${base}/workspace/new`, {
+    waitUntil: "domcontentloaded",
+  });
   await teacher.page.getByLabel("Exam name").fill(`${run} assessment`);
   await teacher.page
     .getByLabel("Subject", { exact: false })
@@ -132,10 +144,17 @@ try {
   await teacher.page
     .getByRole("button", { name: "Save draft", exact: true })
     .click();
-  await teacher.page.waitForURL(/\/workspace\/exams\//, { timeout: 20000 });
+  await teacher.page.waitForURL(/\/workspace\/exams\//, {
+    waitUntil: "domcontentloaded",
+    timeout: 20000,
+  });
   let exams = await request(teacher.page, "/api/exams");
-  let exam = exams.find((e) => e.title === `${run} assessment`);
+  const savedExam = exams.items.find((e) => e.title === `${run} assessment`);
+  let exam = savedExam
+    ? await request(teacher.page, `/api/exams/${savedExam.id}`)
+    : null;
   if (!exam) throw new Error("Saved exam was not persisted.");
+  expect(exam._id).toBeUndefined();
   const extra = {
     id: crypto.randomUUID(),
     type: "long",
@@ -173,11 +192,22 @@ try {
     expect((await student.page.request.get(base + imageUrl)).status()).toBe(
       404,
     );
-  await student.page.goto(`${base}/join/${exam.code}`);
+  await student.page.goto(`${base}/join/${exam.code}`, {
+    waitUntil: "domcontentloaded",
+  });
   await student.page.getByLabel("Student ID").fill("E2E-001");
   await student.page.getByRole("checkbox").check();
+  const startResponse = student.page.waitForResponse(
+    (response) =>
+      response.url().endsWith(`/api/join/${exam.code}/start`) &&
+      response.request().method() === "POST",
+  );
   await student.page.getByRole("button", { name: "Begin exam" }).click();
-  await student.page.waitForURL(/\/exam\//, { timeout: 20000 });
+  expect((await (await startResponse).json()).attempt._id).toBeUndefined();
+  await student.page.waitForURL(/\/exam\//, {
+    waitUntil: "domcontentloaded",
+    timeout: 20000,
+  });
   if (imageUrl) {
     await student.page.waitForFunction(() => {
       const img = document.querySelector(".question-image");
@@ -219,7 +249,10 @@ try {
     .getByRole("button", { name: "Submit exam", exact: true })
     .click();
   await student.page.getByRole("button", { name: "Submit my exam" }).click();
-  await student.page.waitForURL(/\/feedback\//, { timeout: 20000 });
+  await student.page.waitForURL(/\/feedback\//, {
+    waitUntil: "domcontentloaded",
+    timeout: 20000,
+  });
   await student.page
     .getByRole("button", { name: "5 stars", exact: true })
     .click();
@@ -233,10 +266,12 @@ try {
     }),
   ).toBeVisible();
   const before = await request(student.page, "/api/attempts");
-  expect(before[0].score).toBeUndefined();
-  expect(before[0].marks).toEqual({});
+  expect(before.items[0].score).toBeUndefined();
+  expect(before.items[0].marks).toEqual({});
+  expect(before.items[0].answers).toBeUndefined();
+  expect(before.items[0].clientId).toBeUndefined();
   const pendingSummary = await request(teacher.page, "/api/exams/summary");
-  expect(pendingSummary.find((item) => item.id === exam.id)).toEqual({
+  expect(pendingSummary.items.find((item) => item.id === exam.id)).toEqual({
     id: exam.id,
     title: exam.title,
     subject: exam.subject,
@@ -253,7 +288,9 @@ try {
   expect(
     (await student.page.request.get(`${base}/api/exams/summary`)).status(),
   ).toBe(403);
-  await teacher.page.goto(`${base}/workspace/exams/${exam.id}/submissions`);
+  await teacher.page.goto(`${base}/workspace/exams/${exam.id}/submissions`, {
+    waitUntil: "domcontentloaded",
+  });
   await teacher.page.getByRole("button", { name: "Mark answers" }).click();
   await expect(teacher.page.getByLabel("Marks for question 1")).toHaveValue(
     "1",
@@ -283,16 +320,18 @@ try {
     teacher.page.getByRole("button", { name: "Hide results", exact: true }),
   ).toBeVisible();
   const gradedSummary = await request(teacher.page, "/api/exams/summary");
-  expect(gradedSummary.find((item) => item.id === exam.id).ungradedCount).toBe(
-    0,
-  );
+  expect(
+    gradedSummary.items.find((item) => item.id === exam.id).ungradedCount,
+  ).toBe(0);
   const dashboardRequests = [];
   const trackDashboard = (req) => {
     const path = new URL(req.url()).pathname;
     if (path.startsWith("/api/exams")) dashboardRequests.push(path);
   };
   teacher.page.on("request", trackDashboard);
-  await teacher.page.goto(`${base}/workspace`);
+  await teacher.page.goto(`${base}/workspace`, {
+    waitUntil: "domcontentloaded",
+  });
   await expect(
     teacher.page.getByRole("link", { name: exam.title, exact: true }),
   ).toBeVisible();
@@ -306,7 +345,9 @@ try {
       passed: true,
     }),
   );
-  await student.page.goto(`${base}/workspace?tab=results`);
+  await student.page.goto(`${base}/workspace?tab=results`, {
+    waitUntil: "domcontentloaded",
+  });
   await expect(
     student.page.getByText(imageUrl ? "6 / 7" : "4 / 5", { exact: true }),
   ).toBeVisible();
@@ -361,10 +402,14 @@ try {
     });
   }
   async function enterPolicyExam(exam) {
-    await student.page.goto(`${base}/join/${exam.code}`);
+    await student.page.goto(`${base}/join/${exam.code}`, {
+      waitUntil: "domcontentloaded",
+    });
     await student.page.getByRole("checkbox").check();
     await student.page.getByRole("button", { name: "Begin exam" }).click();
-    await student.page.waitForURL(/\/exam\//);
+    await student.page.waitForURL(/\/exam\//, {
+      waitUntil: "domcontentloaded",
+    });
     await student.page
       .getByRole("heading", { name: "Which structure uses FIFO?" })
       .waitFor();
@@ -373,7 +418,9 @@ try {
   const shortcutExam = await policyExam("shortcut policy", 1);
   const shortcutId = await enterPolicyExam(shortcutExam);
   await student.page.keyboard.press("F12");
-  await student.page.waitForURL(/\/feedback\//);
+  await student.page.waitForURL(/\/feedback\//, {
+    waitUntil: "domcontentloaded",
+  });
   const shortcutAttempt = await request(
     student.page,
     `/api/attempts/${shortcutId}`,
@@ -397,7 +444,9 @@ try {
     }),
   ).toBeVisible();
   await student.context.setOffline(false);
-  await student.page.waitForURL(/\/feedback\//);
+  await student.page.waitForURL(/\/feedback\//, {
+    waitUntil: "domcontentloaded",
+  });
   const offlineAttempt = await request(
     student.page,
     `/api/attempts/${offlineId}`,
@@ -411,6 +460,7 @@ try {
     }),
   );
   const expiryExam = await policyExam("summary expiry", 3);
+  expect(expiryExam._id).toBeUndefined();
   const fixtures = [
     {
       studentId: `${run}-deadline`,
@@ -436,9 +486,9 @@ try {
   }));
   await database.collection("attempts").insertMany(fixtures);
   const expirySummary = await request(teacher.page, "/api/exams/summary");
-  expect(expirySummary.find((item) => item.id === expiryExam.id)).toMatchObject(
-    { submittedCount: 2, ungradedCount: 0 },
-  );
+  expect(
+    expirySummary.items.find((item) => item.id === expiryExam.id),
+  ).toMatchObject({ submittedCount: 2, ungradedCount: 0 });
   const saved = await database
     .collection("attempts")
     .find({ examId: expiryExam.id })
@@ -467,6 +517,122 @@ try {
       passed: true,
     }),
   );
+  // The same timestamp on every fixture exercises the ID tie-break across pages.
+  const at = new Date().toISOString();
+  const { _id: _internalExamId, ...expiryExamFixture } = expiryExam;
+  const paginationExams = Array.from({ length: 25 }, (_, i) => ({
+    ...expiryExamFixture,
+    id: crypto.randomUUID(),
+    code: crypto.randomUUID().replaceAll("-", "").slice(0, 10).toUpperCase(),
+    title: `${run} cursor exam ${i}`,
+    createdAt: at,
+  }));
+  const foreignExam = {
+    ...paginationExams[0],
+    id: crypto.randomUUID(),
+    code: crypto.randomUUID().replaceAll("-", "").slice(0, 10).toUpperCase(),
+    ownerId: testUsers[1],
+    title: `${run} cursor exam foreign`,
+  };
+  await database
+    .collection("exams")
+    .insertMany([...paginationExams, foreignExam]);
+  const params = new URLSearchParams({ limit: "1", q: `${run} cursor exam` });
+  const firstPage = await request(teacher.page, `/api/exams/summary?${params}`);
+  expect(firstPage.total).toBe(25);
+  expect(firstPage.items).toHaveLength(1);
+  params.set("cursor", firstPage.nextCursor);
+  const secondPage = await request(
+    teacher.page,
+    `/api/exams/summary?${params}`,
+  );
+  expect(secondPage.items[0].id).not.toBe(firstPage.items[0].id);
+  for (const query of ["limit=0", "limit=101", "cursor=invalid"]) {
+    const response = await teacher.page.request.get(
+      `${base}/api/exams/summary?${query}`,
+    );
+    expect(response.status()).toBe(400);
+    expect(response.headers()["x-request-id"]).toMatch(/^[a-f0-9-]{36}$/);
+  }
+  const oversized = await teacher.page.request.post(`${base}/api/profile`, {
+    data: { role: "teacher", padding: "x".repeat(2_000_001) },
+  });
+  expect(oversized.status()).toBe(413);
+  const { _id: _internalAttemptId, ...attemptFixture } = fixtures[0];
+  const extraAttempts = Array.from({ length: 26 }, (_, i) => ({
+    ...attemptFixture,
+    id: crypto.randomUUID(),
+    studentId: `${run}-page-${i}`,
+    studentName: `Pagination student ${i}`,
+    status: "submitted",
+    submittedAt: at,
+    graded: true,
+    marks: { [expiryExam.questions[0].id]: 1 },
+    score: 1,
+  }));
+  await database.collection("attempts").insertMany(extraAttempts);
+  const submissions = await request(
+    teacher.page,
+    `/api/exams/${expiryExam.id}/submissions?limit=1`,
+  );
+  expect(submissions.total).toBe(29);
+  expect(submissions.items).toHaveLength(1);
+  expect(submissions.items[0].answers).toBeUndefined();
+  const submissionsNext = await request(
+    teacher.page,
+    `/api/exams/${expiryExam.id}/submissions?limit=1&cursor=${encodeURIComponent(submissions.nextCursor)}`,
+  );
+  expect(submissionsNext.items[0].id).not.toBe(submissions.items[0].id);
+  const history = await request(student.page, "/api/attempts?limit=1");
+  expect(history.items).toHaveLength(1);
+  expect(history.nextCursor).toBeTruthy();
+  expect(history.items[0].answers).toBeUndefined();
+  const csv = await teacher.page.request.get(
+    `${base}/api/exams/${expiryExam.id}/export`,
+  );
+  expect(csv.status()).toBe(200);
+  expect(csv.headers()["content-type"]).toContain("text/csv");
+  expect((await csv.text()).trimEnd().split("\r\n")).toHaveLength(30);
+  expect(
+    (
+      await student.page.request.get(
+        `${base}/api/exams/${expiryExam.id}/export`,
+      )
+    ).status(),
+  ).toBe(403);
+  await teacher.page.goto(`${base}/workspace`, {
+    waitUntil: "domcontentloaded",
+  });
+  await teacher.page
+    .getByRole("button", { name: "Next page", exact: true })
+    .click();
+  await expect(teacher.page.getByText(/Page 2 ·/)).toBeVisible();
+  await teacher.page.setViewportSize({ width: 390, height: 844 });
+  expect(
+    await teacher.page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  await teacher.page.screenshot({
+    path: "artifacts/pagination-teacher-mobile.png",
+    fullPage: true,
+  });
+  await teacher.page.setViewportSize({ width: 1440, height: 1000 });
+  await teacher.page.goto(
+    `${base}/workspace/exams/${expiryExam.id}/submissions`,
+    { waitUntil: "domcontentloaded" },
+  );
+  await teacher.page
+    .getByRole("button", { name: "Next page", exact: true })
+    .click();
+  await expect(teacher.page.getByText(/Page 2 ·/)).toBeVisible();
+  console.log(
+    JSON.stringify({
+      stage:
+        "cursor pages, timestamp ties, owner isolation, answer-free lists, complete CSV, body limit, request IDs and mobile page navigation",
+      passed: true,
+    }),
+  );
 } catch (error) {
   console.error(error.message);
   for (const context of browser.contexts())
@@ -479,38 +645,59 @@ try {
         .catch(() => {});
   process.exitCode = 1;
 } finally {
-  // A unique per-run address + private marker ensures no real user can be deleted.
+  // Each account is independently cleaned even if database cleanup fails.
+  let cleanupFailed = false;
   for (const address of addresses) {
-    const matches = await clerk.users.getUserList({ emailAddress: [address] });
-    for (const user of matches.data) {
-      if (user.privateMetadata.invigiloE2E !== run) continue;
-      const owned = await database
-        .collection("exams")
-        .find({ ownerId: user.id })
-        .toArray();
-      const files = await database
-        .collection("files")
-        .find({ ownerId: user.id })
-        .toArray();
-      for (const file of files) await del(file.url);
-      await database.collection("files").deleteMany({ ownerId: user.id });
-      await database.collection("attempts").deleteMany({
-        $or: [
-          { studentId: user.id },
-          { examId: { $in: owned.map((e) => e.id) } },
-        ],
+    try {
+      const matches = await clerk.users.getUserList({
+        emailAddress: [address],
       });
-      await database.collection("exams").deleteMany({ ownerId: user.id });
-      await database.collection("profiles").deleteMany({ id: user.id });
-      await clerk.users.deleteUser(user.id);
+      for (const user of matches.data) {
+        const role = address === addresses[0] ? "teacher" : "student";
+        // The display marker is set at signup, before a navigation can fail.
+        if (
+          user.privateMetadata.invigiloE2E !== run &&
+          user.unsafeMetadata.displayName !== `E2E ${role} ${run}`
+        )
+          continue;
+        try {
+          const owned = await database
+            .collection("exams")
+            .find({ ownerId: user.id })
+            .toArray();
+          const files = await database
+            .collection("files")
+            .find({ ownerId: user.id })
+            .toArray();
+          for (const file of files) await del(file.url);
+          await database.collection("files").deleteMany({ ownerId: user.id });
+          await database.collection("attempts").deleteMany({
+            $or: [
+              { studentId: user.id },
+              { examId: { $in: owned.map((e) => e.id) } },
+            ],
+          });
+          await database.collection("exams").deleteMany({ ownerId: user.id });
+          await database.collection("profiles").deleteMany({ id: user.id });
+        } finally {
+          await clerk.users.deleteUser(user.id);
+        }
+      }
+    } catch (error) {
+      cleanupFailed = true;
+      process.exitCode = 1;
+      console.error(
+        JSON.stringify({ stage: "test cleanup", errorName: error.name }),
+      );
     }
   }
   await browser.close();
   await mongo.close();
   console.log(
     JSON.stringify({
-      cleanup:
-        "Removed only accounts and database records marked for this test run.",
+      cleanup: cleanupFailed
+        ? "Incomplete; retain isolated database for inspection."
+        : "Removed only accounts, files and records marked for this test run.",
     }),
   );
 }

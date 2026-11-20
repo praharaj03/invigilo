@@ -82,7 +82,13 @@ export interface Attempt {
   remarks: string;
   feedback?: { rating: number; ease: number; comment: string; at: string };
 }
-export interface StudentResult extends Attempt {
+export type AttemptSummary = Omit<Attempt, "answers" | "clientId" | "revision">;
+export interface Page<T> {
+  items: T[];
+  total: number;
+  nextCursor: string | null;
+}
+export interface StudentResult extends AttemptSummary {
   examTitle: string;
   totalPoints: number;
   resultsPublished: boolean;

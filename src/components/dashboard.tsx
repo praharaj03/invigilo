@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   BookOpen,
   Check,
@@ -21,7 +21,13 @@ import {
   Sparkles,
 } from "lucide-react";
 import { api, dateLabel } from "@/lib/client";
-import { type ExamSummary, type StudentResult, examState } from "@/lib/types";
+import {
+  type ExamSummary,
+  type StudentResult,
+  type Page,
+  examState,
+} from "@/lib/types";
+import { Pagination, usePagination } from "./pagination";
 import { useApp } from "./providers";
 import { Badge, Empty, Spinner } from "./ui";
 import { Shell } from "./shell";
@@ -85,22 +91,41 @@ export function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
+  const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("All exams");
+  const pagination = usePagination();
+  const { cursor, acceptPage } = pagination;
+  const sequence = useRef(0);
   const [share, setShare] = useState<ExamSummary | null>(null);
   const load = useCallback(async () => {
     if (!userId) return;
+    const request = ++sequence.current;
     setLoading(true);
     setError("");
     try {
-      if (role === "teacher")
-        setExams(await api<ExamSummary[]>("/api/exams/summary"));
-      else setAttempts(await api<StudentResult[]>("/api/attempts"));
+      const params = new URLSearchParams({ limit: "24" });
+      if (cursor) params.set("cursor", cursor);
+      if (role === "teacher") {
+        params.set("q", query);
+        params.set("status", filter);
+        const page = await api<Page<ExamSummary>>(
+          `/api/exams/summary?${params}`,
+        );
+        if (request !== sequence.current) return;
+        setExams(page.items);
+        acceptPage(page);
+      } else {
+        const page = await api<Page<StudentResult>>(`/api/attempts?${params}`);
+        if (request !== sequence.current) return;
+        setAttempts(page.items);
+        acceptPage(page);
+      }
     } catch (e) {
-      setError((e as Error).message);
+      if (request === sequence.current) setError((e as Error).message);
     } finally {
-      setLoading(false);
+      if (request === sequence.current) setLoading(false);
     }
-  }, [userId, role]);
+  }, [userId, role, cursor, query, filter, acceptPage]);
   useEffect(() => {
     void load();
   }, [load]);
@@ -111,13 +136,7 @@ export function Dashboard() {
     }),
     { submitted: 0, ungraded: 0 },
   );
-  const filtered = exams.filter(
-    (e) =>
-      `${e.title} ${e.subject} ${e.code}`
-        .toLowerCase()
-        .includes(search.toLowerCase()) &&
-      (filter === "All exams" || examState(e) === filter),
-  );
+  const filtered = exams;
   return (
     <Shell active={tab}>
       <div className="page-heading">
@@ -172,22 +191,22 @@ export function Dashboard() {
                 <Stat
                   icon={<ClipboardList />}
                   label="Total exams"
-                  value={exams.length}
-                  note="A home for every assessment"
+                  value={pagination.total}
+                  note="Matching your current filters"
                   color="purple"
                 />
                 <Stat
                   icon={<GraduationCap />}
                   label="Student submissions"
                   value={totals.submitted}
-                  note="Every effort, accounted for"
+                  note="For exams on this page"
                   color="teal"
                 />
                 <Stat
                   icon={<CheckCheck />}
                   label="Ready for review"
                   value={totals.ungraded}
-                  note="Your feedback makes a difference"
+                  note="For exams on this page"
                   color="orange"
                 />
               </div>
@@ -216,7 +235,7 @@ export function Dashboard() {
                   : tab === "overview"
                     ? "Your exams"
                     : "All exams"}
-                <span className="count-pill">{exams.length}</span>
+                <span className="count-pill">{pagination.total}</span>
               </h2>
               {tab === "overview" && (
                 <Link href="/workspace?tab=exams" className="text-link">
@@ -225,11 +244,19 @@ export function Dashboard() {
                 </Link>
               )}
             </div>
-            <div className="list-toolbar">
+            <form
+              className="list-toolbar"
+              onSubmit={(e) => {
+                e.preventDefault();
+                setQuery(search);
+                pagination.reset();
+              }}
+            >
               <div className="search-input">
                 <Search size={18} />
                 <input
                   aria-label="Search exams"
+                  maxLength={100}
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Search exams by name, subject, or code…"
@@ -240,7 +267,10 @@ export function Dashboard() {
                 <select
                   aria-label="Filter by exam status"
                   value={filter}
-                  onChange={(e) => setFilter(e.target.value)}
+                  onChange={(e) => {
+                    setFilter(e.target.value);
+                    pagination.reset();
+                  }}
                 >
                   {["All exams", "Live", "Scheduled", "Draft", "Completed"].map(
                     (s) => (
@@ -249,7 +279,10 @@ export function Dashboard() {
                   )}
                 </select>
               </div>
-            </div>
+              <button className="button secondary small" type="submit">
+                Search
+              </button>
+            </form>
             {filtered.length ? (
               <div className="exam-grid">
                 {filtered.map((exam, i) => {
@@ -359,6 +392,7 @@ export function Dashboard() {
                 }
               />
             )}
+            <Pagination {...pagination} loading={loading} />
           </section>
           <div className="workspace-tip">
             <ShieldCheck size={20} />
@@ -473,6 +507,7 @@ export function Dashboard() {
                   text="After you take an exam, you’ll find its status and released results here."
                 />
               )}
+              <Pagination {...pagination} loading={loading} />
             </section>
           )}
         </>

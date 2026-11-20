@@ -3,14 +3,8 @@ import { auth, currentUser } from "@clerk/nextjs/server";
 import { db } from "./db";
 import { DEMO } from "./config";
 import type { Profile } from "./types";
-export class ApiError extends Error {
-  constructor(
-    public status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
+import { ApiError } from "./api-error";
+export { ApiError } from "./api-error";
 export async function identity() {
   if (DEMO)
     throw new ApiError(

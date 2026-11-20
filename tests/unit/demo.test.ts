@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { demoRequest, demoStore, setDemoRole } from "../../src/lib/demo";
-import type { Attempt, Exam, ExamSummary } from "../../src/lib/types";
+import type { Attempt, Exam, ExamSummary, Page } from "../../src/lib/types";
 beforeEach(() => {
   const values = new Map<string, string>();
   Object.defineProperty(globalThis, "localStorage", {
@@ -14,10 +14,12 @@ beforeEach(() => {
 describe("isolated browser demo", () => {
   it("returns dashboard counts without question bodies or student responses", async () => {
     const data = demoStore();
-    const summaries = (await demoRequest(
+    const { items: summaries } = (await demoRequest(
       "/api/exams/summary",
-    )) as ExamSummary[];
-    expect(summaries[0]).toMatchObject({
+    )) as Page<ExamSummary>;
+    expect(
+      summaries.find((item) => item.id === data.exams[0].id),
+    ).toMatchObject({
       id: data.exams[0].id,
       questionCount: 3,
       totalPoints: 20,
@@ -26,7 +28,9 @@ describe("isolated browser demo", () => {
     });
     expect(summaries[0]).not.toHaveProperty("questions");
     expect(JSON.stringify(summaries)).not.toContain("studentEmail");
-    expect(summaries[1].submittedCount).toBe(0);
+    expect(
+      summaries.find((item) => item.id === data.exams[1].id)?.submittedCount,
+    ).toBe(0);
   });
   it("persists a sample workspace and supports explicit role switching", () => {
     const first = demoStore();

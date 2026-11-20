@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   CheckCheck,
   ChevronLeft,
@@ -19,49 +19,72 @@ import {
   QUESTION_TYPES,
   totalPoints,
   type Attempt,
+  type AttemptSummary,
+  type Page,
   type Exam,
 } from "@/lib/types";
 import { useApp } from "./providers";
 import { Shell } from "./shell";
 import { Badge, Empty, Modal, Spinner } from "./ui";
-function csvCell(value: unknown) {
-  const text = String(value ?? "");
-  return `"${/^[=+\-@\t\r]/.test(text) ? "'" : ""}${text.replace(/"/g, '""')}"`;
-}
+import { DEMO } from "@/lib/config";
+import { csvHeader, csvAttempt } from "@/lib/csv";
+import { attemptSummary } from "@/lib/attempt-summary";
+import { Pagination, usePagination } from "./pagination";
 export function Grading({ id }: { id: string }) {
   const { user, toast } = useApp();
   const [exam, setExam] = useState<Exam | null>(null);
-  const [attempts, setAttempts] = useState<Attempt[]>([]);
+  const [attempts, setAttempts] = useState<AttemptSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
+  const [query, setQuery] = useState("");
+  const pagination = usePagination();
+  const { cursor, acceptPage } = pagination;
+  const userId = user?.id;
+  const sequence = useRef(0);
   const [selected, setSelected] = useState<Attempt | null>(null);
   const [marks, setMarks] = useState<Record<string, number>>({});
   const [remarks, setRemarks] = useState("");
   const [saving, setSaving] = useState(false);
   const load = useCallback(async () => {
-    if (!user) return;
+    if (!userId) return;
+    const request = ++sequence.current;
+    setLoading(true);
     try {
+      const params = new URLSearchParams({ limit: "24", q: query });
+      if (cursor) params.set("cursor", cursor);
       const [e, a] = await Promise.all([
         api<Exam>(`/api/exams/${id}`),
-        api<Attempt[]>(`/api/exams/${id}/submissions`),
+        api<Page<AttemptSummary>>(`/api/exams/${id}/submissions?${params}`),
       ]);
+      if (request !== sequence.current) return;
       setExam(e);
-      setAttempts(a);
+      setAttempts(a.items);
+      acceptPage(a);
       setError("");
     } catch (e) {
-      setError((e as Error).message);
+      if (request === sequence.current) setError((e as Error).message);
     } finally {
-      setLoading(false);
+      if (request === sequence.current) setLoading(false);
     }
-  }, [id, user]);
+  }, [id, userId, cursor, query, acceptPage]);
   useEffect(() => {
     void load();
   }, [load]);
-  function select(attempt: Attempt) {
-    setSelected(attempt);
-    setMarks(attempt.marks);
-    setRemarks(attempt.remarks);
+  async function select(summary: AttemptSummary) {
+    setSaving(true);
+    try {
+      const { attempt } = await api<{ attempt: Attempt }>(
+        `/api/attempts/${summary.id}`,
+      );
+      setSelected(attempt);
+      setMarks(attempt.marks);
+      setRemarks(attempt.remarks);
+    } catch (error) {
+      toast((error as Error).message, true);
+    } finally {
+      setSaving(false);
+    }
   }
   async function grade() {
     if (!selected || !exam) return;
@@ -84,7 +107,9 @@ export function Grading({ id }: { id: string }) {
         "PATCH",
         { marks, remarks },
       );
-      setAttempts((prev) => prev.map((item) => (item.id === a.id ? a : item)));
+      setAttempts((prev) =>
+        prev.map((item) => (item.id === a.id ? attemptSummary(a) : item)),
+      );
       setSelected(null);
       toast("Marks saved. Your feedback makes a difference.");
     } catch (e) {
@@ -113,56 +138,26 @@ export function Grading({ id }: { id: string }) {
       setSaving(false);
     }
   }
-  function exportCsv() {
+  async function exportCsv() {
     if (!exam) return;
-    const rows: unknown[][] = [
-      [
-        "Student",
-        "Email",
-        ...exam.fields.map((f) => f.label),
-        "Status",
-        "Score",
-        "Total",
-        "Graded",
-        "Remarks",
-        "Violations",
-        "Site rating",
-        "Ease rating",
-        "Site feedback",
-      ],
-    ];
-    for (const a of attempts)
-      rows.push([
-        a.studentName,
-        a.studentEmail,
-        ...exam.fields.map((f) => a.details[f.id]),
-        a.status,
-        a.score,
-        totalPoints(exam),
-        a.graded,
-        a.remarks,
-        a.violations.length,
-        a.feedback?.rating,
-        a.feedback?.ease,
-        a.feedback?.comment,
-      ]);
+    if (!DEMO) {
+      window.location.assign("/api/exams/" + id + "/export");
+      return;
+    }
+    const { demoStore } = await import("@/lib/demo");
+    const rows = demoStore().attempts.filter((a) => a.examId === exam.id);
     const url = URL.createObjectURL(
-      new Blob(
-        ["\uFEFF" + rows.map((row) => row.map(csvCell).join(",")).join("\r\n")],
-        { type: "text/csv;charset=utf-8" },
-      ),
+      new Blob([csvHeader(exam), ...rows.map((a) => csvAttempt(exam, a))], {
+        type: "text/csv;charset=utf-8",
+      }),
     );
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${exam.title.replace(/[^a-z0-9]/gi, "-")}-results.csv`;
-    a.click();
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = exam.title.replace(/[^a-z0-9]/gi, "-") + "-results.csv";
+    link.click();
     URL.revokeObjectURL(url);
   }
-  const filtered = attempts.filter((a) =>
-    `${a.studentName} ${a.studentEmail}`
-      .toLowerCase()
-      .includes(search.toLowerCase()),
-  );
+  const filtered = attempts;
   return (
     <Shell active="results">
       {loading ? (
@@ -187,8 +182,9 @@ export function Grading({ id }: { id: string }) {
                 <span className="kicker">EVERY EFFORT, ACCOUNTED FOR</span>
                 <h1>{exam.title}</h1>
                 <p>
-                  {attempts.length} students · {totalPoints(exam)} total marks ·{" "}
-                  {attempts.filter((a) => a.graded).length} reviewed
+                  {pagination.total} students · {totalPoints(exam)} total marks
+                  · {attempts.filter((a) => a.graded).length} reviewed on this
+                  page
                 </p>
               </div>
               <div className="button-row">
@@ -224,20 +220,35 @@ export function Grading({ id }: { id: string }) {
                   : "Results are private. Students can see their exam status; marks and remarks stay hidden until you release them."}
               </span>
             </div>
-            <div className="list-toolbar">
+            <form
+              className="list-toolbar"
+              onSubmit={(e) => {
+                e.preventDefault();
+                setQuery(search);
+                pagination.reset();
+              }}
+            >
               <div className="search-input">
                 <Search size={18} />
                 <input
                   aria-label="Search students"
+                  maxLength={100}
                   placeholder="Search by student name or email…"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                 />
               </div>
-              <button className="button secondary small" onClick={load}>
+              <button className="button secondary small" type="submit">
+                Search
+              </button>
+              <button
+                className="button secondary small"
+                type="button"
+                onClick={load}
+              >
                 Refresh submissions
               </button>
-            </div>
+            </form>
             {filtered.length ? (
               <div className="panel table-scroll">
                 <table>
@@ -317,6 +328,7 @@ export function Grading({ id }: { id: string }) {
                         <td>
                           <button
                             className="text-link"
+                            disabled={saving}
                             onClick={() => select(a)}
                           >
                             {a.status === "active"
@@ -339,6 +351,7 @@ export function Grading({ id }: { id: string }) {
                 text="Student submissions will appear here as they come in."
               />
             )}
+            <Pagination {...pagination} loading={loading} />
             {selected && (
               <Modal
                 title={`${selected.status === "active" ? "View" : "Review"} · ${selected.studentName}`}

@@ -6157,3 +6157,25 @@ code {
   background: #fff;
   min-height: 100px;
 }
+/* Shared list navigation stays usable on narrow screens. */
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 24px;
+}
+.list-toolbar {
+  flex-wrap: wrap;
+}
+.list-toolbar .search-input {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+@media (max-width: 600px) {
+  .list-toolbar .search-input {
+    flex-basis: 100%;
+    max-width: none;
+  }
+}

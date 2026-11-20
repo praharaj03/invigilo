@@ -8,7 +8,15 @@ import {
 import { examSchema, feedbackSchema } from "./validation";
 import { newExam, newQuestion } from "./exam-defaults";
 import { examSummary } from "./exam-summary";
-import { totalPoints, type Attempt, type Exam, type Profile } from "./types";
+import { attemptSummary } from "./attempt-summary";
+import { readPage, pageArray, listSearch } from "./pagination";
+import {
+  totalPoints,
+  examState,
+  type Attempt,
+  type Exam,
+  type Profile,
+} from "./types";
 const KEY = "invigilo-demo-v1";
 const teacher: Profile = {
   id: "demo-teacher",
@@ -167,15 +175,18 @@ export async function demoRequest(
 ): Promise<unknown> {
   const data = demoStore();
   const user = demoProfile();
-  const p = path.replace(/^\/api\//, "").split("/");
+  const url = new URL(path, "http://invigilo.local");
+  const p = url.pathname.replace(/^\/api\//, "").split("/");
   const value = payload as Record<string, unknown>;
   if (p[0] === "session") return { profile: user };
   if (p[0] === "profile") return setDemoRole(value.role as Store["role"]);
   if (p[0] === "exams") {
     if (user.role !== "teacher")
       throw new Error("Switch to the teacher demo first.");
-    if (p.length === 1 && method === "GET") return data.exams;
-    if (p[1] === "summary" && p.length === 2 && method === "GET") {
+    if (
+      (p.length === 1 || (p[1] === "summary" && p.length === 2)) &&
+      method === "GET"
+    ) {
       const exams = new Map(data.exams.map((exam) => [exam.id, exam]));
       data.attempts = data.attempts.map((attempt) =>
         enforceTime(attempt, exams.get(attempt.examId)!),
@@ -195,7 +206,24 @@ export async function demoRequest(
         if (!attempt.graded) count.ungradedCount++;
         counts.set(attempt.examId, count);
       }
-      return data.exams.map((exam) => examSummary(exam, counts.get(exam.id)));
+      const query = listSearch(url.searchParams).toLowerCase();
+      const status = url.searchParams.get("status") || "All exams";
+      const matches = data.exams.filter(
+        (exam) =>
+          `${exam.title} ${exam.subject} ${exam.code}`
+            .toLowerCase()
+            .includes(query) &&
+          (status === "All exams" || examState(exam) === status),
+      );
+      const page = pageArray(
+        matches,
+        readPage(url.searchParams),
+        (exam) => exam.createdAt,
+      );
+      return {
+        ...page,
+        items: page.items.map((exam) => examSummary(exam, counts.get(exam.id))),
+      };
     }
     if (p.length === 1 && method === "POST") {
       const validated = validateDemoExam(payload);
@@ -218,7 +246,20 @@ export async function demoRequest(
         a.examId === exam.id ? enforceTime(a, exam) : a,
       );
       save(data);
-      return data.attempts.filter((a) => a.examId === exam.id);
+      const query = listSearch(url.searchParams).toLowerCase();
+      return pageArray(
+        data.attempts
+          .filter(
+            (a) =>
+              a.examId === exam.id &&
+              `${a.studentName} ${a.studentEmail}`
+                .toLowerCase()
+                .includes(query),
+          )
+          .map(attemptSummary),
+        readPage(url.searchParams),
+        (a) => a.startedAt,
+      );
     }
     if (p[2] === "visibility") {
       exam.resultsPublished = value.published as boolean;
@@ -313,17 +354,18 @@ export async function demoRequest(
         ),
       );
       save(data);
-      return data.attempts
+      const results = data.attempts
         .filter((a) => a.studentId === student.id)
         .map((a) => {
           const exam = data.exams.find((e) => e.id === a.examId)!;
           return {
-            ...studentAttempt(a, exam.resultsPublished),
+            ...attemptSummary(studentAttempt(a, exam.resultsPublished)),
             examTitle: exam.title,
             totalPoints: totalPoints(exam),
             resultsPublished: exam.resultsPublished,
           };
         });
+      return pageArray(results, readPage(url.searchParams), (a) => a.startedAt);
     }
     const attempt = data.attempts.find((a) => a.id === p[1]);
     if (!attempt) throw new Error("Attempt not found.");
