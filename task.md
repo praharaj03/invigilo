@@ -19,7 +19,9 @@
 - [x] Pin tested dependency versions and resolve production dependency audit findings (zero vulnerabilities).
 - [x] Run final production build after branding/auth updates.
 - [ ] Verify a real private Blob upload/download after BLOB_READ_WRITE_TOKEN is provided.
-- [ ] Create a private GitHub repository and push the main branch.
+- [x] Create a private GitHub repository and push the main branch.
+
+Repository: https://github.com/praharaj03/invigilo (private, main branch).
 
 ## Deployment prerequisite
 
