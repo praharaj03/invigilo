@@ -60,6 +60,8 @@ Repository: https://github.com/praharaj03/invigilo (private, main branch).
 - [x] Run unit, build, browser/live permission and recording checks; clean only tagged test data and verify decoded teacher video playback and microphone recovery.
 - [ ] Push the verified media changes and inspect GitHub CI.
 
+Implementation commit `38755ec` passed all local/live checks. Automatic approval review rejected the direct `main` push because explicit publication authorization is required in the current conversation. No changes were pushed; GitHub CI remains pending.
+
 ## Deployment prerequisite
 
 Clerk, MongoDB, and private Blob credentials are configured in ignored .env.local; the complete live flow including uploads has been verified. The private invigilo-uploads store (bom1) is linked to the Development environment of the Vercel project invigilo. The existing MongoDB database name is preserved. Native MongoDB connections require a Node.js host such as Vercel; Sites' Cloudflare Worker runtime cannot host this backend. No external deployment has been created.
