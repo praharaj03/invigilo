@@ -1,0 +1,327 @@
+// Creates two reserved Clerk test accounts, then removes only this run's accounts and MongoDB records.
+import nextEnv from "@next/env";
+import { chromium, expect } from "@playwright/test";
+import { clerkSetup, setupClerkTestingToken } from "@clerk/testing/playwright";
+import { createClerkClient } from "@clerk/backend";
+import { MongoClient } from "mongodb";
+import { mkdir } from "node:fs/promises";
+nextEnv.loadEnvConfig(process.cwd());
+if (!process.env.CLERK_SECRET_KEY?.startsWith("sk_test_"))
+  throw new Error("This check only runs against a Clerk development instance.");
+await clerkSetup();
+await mkdir("artifacts", { recursive: true });
+const clerk = createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY });
+const mongo = new MongoClient(process.env.MONGODB_URI);
+await mongo.connect();
+const database = mongo.db(process.env.MONGODB_DB || "invigilo");
+const run = `invigilo-e2e-${Date.now()}`;
+const addresses = [
+  `${run}-teacher+clerk_test@example.com`,
+  `${run}-student+clerk_test@example.com`,
+];
+const testUsers = [];
+const browser = await chromium.launch({ channel: "msedge", headless: true });
+const base = process.env.TEST_BASE_URL || "http://localhost:3000";
+async function signup(role, address) {
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 1000 },
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(20000);
+  page.setDefaultNavigationTimeout(30000);
+  await setupClerkTestingToken({ page });
+  await page.goto(`${base}/sign-up`, { waitUntil: "domcontentloaded" });
+  await page.getByLabel("Your name").fill(`E2E ${role} ${run}`);
+  await page.getByLabel("Email address").fill(address);
+  await page
+    .getByLabel("Password", { exact: true })
+    .fill("Invigilo-E2E-Strong!74");
+  await page
+    .getByRole("button", { name: "Create account", exact: true })
+    .click();
+  try {
+    await page.getByLabel("Verification code").waitFor({ timeout: 20000 });
+  } catch (error) {
+    console.log(
+      JSON.stringify({
+        stage: "sign-up",
+        message: await page.locator("[role=alert]").allTextContents(),
+      }),
+    );
+    throw error;
+  }
+  await page.getByLabel("Verification code").fill("424242");
+  await page.getByRole("button", { name: "Verify & continue" }).click();
+  await page.waitForURL("**/workspace", { timeout: 30000 });
+  const result = await clerk.users.getUserList({ emailAddress: [address] });
+  const user = result.data[0];
+  if (!user) throw new Error("Test account not found after verification.");
+  await clerk.users.updateUserMetadata(user.id, {
+    privateMetadata: { invigiloE2E: run },
+  });
+  testUsers.push(user.id);
+  await page
+    .getByRole("button", {
+      name: role === "teacher" ? "I’m a teacher" : "I’m a student",
+    })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: /Good to see you/ }),
+  ).toBeVisible({ timeout: 25000 });
+  console.log(
+    JSON.stringify({
+      stage: `custom sign-up + email verification + ${role} onboarding`,
+      passed: true,
+    }),
+  );
+  return { context, page };
+}
+async function request(page, path, method = "GET", data) {
+  const response = await page.request.fetch(`${base}${path}`, { method, data });
+  const result = await response.json();
+  if (!response.ok())
+    throw new Error(`${method} ${path}: ${response.status()} ${result.error}`);
+  return result;
+}
+try {
+  const teacher = await signup("teacher", addresses[0]);
+  await expect(
+    teacher.page.getByRole("heading", { name: /Your exams/ }),
+  ).toBeVisible({ timeout: 20000 });
+  await teacher.page.screenshot({
+    path: "artifacts/teacher-live-desktop.png",
+    fullPage: true,
+  });
+  await teacher.page.goto(`${base}/workspace/new`);
+  await teacher.page.getByLabel("Exam name").fill(`${run} assessment`);
+  await teacher.page
+    .getByLabel("Subject", { exact: false })
+    .fill("Computer Science");
+  await teacher.page
+    .getByRole("button", { name: /Questions/ })
+    .first()
+    .click();
+  await teacher.page
+    .getByLabel("Question *", { exact: true })
+    .fill("Which structure uses FIFO?");
+  await teacher.page.getByLabel("Correct answer 2 for question 1").check();
+  await teacher.page
+    .getByRole("button", { name: "Save draft", exact: true })
+    .click();
+  await teacher.page.waitForURL(/\/workspace\/exams\//, { timeout: 20000 });
+  let exams = await request(teacher.page, "/api/exams");
+  let exam = exams.find((e) => e.title === `${run} assessment`);
+  if (!exam) throw new Error("Saved exam was not persisted.");
+  const extra = {
+    id: crypto.randomUUID(),
+    type: "long",
+    prompt: "Explain a stack and a queue.",
+    points: 4,
+    options: [],
+    explanation: "Look for LIFO and FIFO.",
+  };
+  exam = await request(teacher.page, `/api/exams/${exam.id}`, "PATCH", {
+    ...exam,
+    duration: 3,
+    questions: [...exam.questions, extra],
+    fields: [{ id: crypto.randomUUID(), label: "Student ID", required: true }],
+    status: "published",
+    startsAt: new Date(Date.now() - 60000).toISOString(),
+    endsAt: new Date(Date.now() + 1200000).toISOString(),
+    security: {
+      ...exam.security,
+      strictFocus: false,
+      fullscreen: false,
+      blockClipboard: true,
+    },
+  });
+  const student = await signup("student", addresses[1]);
+  const denied = await student.page.request.get(`${base}/api/exams/${exam.id}`);
+  expect(denied.status()).toBe(403);
+  await student.page.goto(`${base}/join/${exam.code}`);
+  await student.page.getByLabel("Student ID").fill("E2E-001");
+  await student.page.getByRole("checkbox").check();
+  await student.page.getByRole("button", { name: "Begin exam" }).click();
+  await student.page.waitForURL(/\/exam\//, { timeout: 20000 });
+  const attemptId = new URL(student.page.url()).pathname.split("/").pop();
+  await student.page.getByText("Option B", { exact: true }).click();
+  await student.page.getByRole("button", { name: "Next question" }).click();
+  await student.page
+    .getByLabel("Your answer", { exact: true })
+    .fill("A stack uses LIFO. A queue uses FIFO.");
+  const detail = await request(student.page, `/api/attempts/${attemptId}`);
+  expect(JSON.stringify(detail.exam)).not.toContain("correctAnswers");
+  expect(JSON.stringify(detail.exam)).not.toContain("Look for LIFO");
+  await student.page.screenshot({
+    path: "artifacts/exam-live-desktop.png",
+    fullPage: true,
+  });
+  await student.page
+    .getByRole("button", { name: "Submit exam", exact: true })
+    .click();
+  await student.page.getByRole("button", { name: "Submit my exam" }).click();
+  await student.page.waitForURL(/\/feedback\//, { timeout: 20000 });
+  await student.page
+    .getByRole("button", { name: "5 stars", exact: true })
+    .click();
+  await student.page.locator('input[name=ease][value="5"]').check();
+  await student.page
+    .getByRole("button", { name: "Send feedback & finish" })
+    .click();
+  await expect(
+    student.page.getByRole("heading", {
+      name: "Every effort moves you forward.",
+    }),
+  ).toBeVisible();
+  const before = await request(student.page, "/api/attempts");
+  expect(before[0].score).toBeUndefined();
+  expect(before[0].marks).toEqual({});
+  await teacher.page.goto(`${base}/workspace/exams/${exam.id}/submissions`);
+  await teacher.page.getByRole("button", { name: "Mark answers" }).click();
+  await expect(teacher.page.getByLabel("Marks for question 1")).toHaveValue(
+    "1",
+  );
+  await teacher.page.getByLabel("Marks for question 2").fill("3");
+  await teacher.page
+    .getByLabel("Remarks for this student")
+    .fill("Clear examples. Keep practicing.");
+  await teacher.page
+    .getByRole("button", { name: "Save marks & remarks" })
+    .click();
+  await teacher.page
+    .getByRole("button", { name: "Release results", exact: true })
+    .click();
+  await expect(
+    teacher.page.getByRole("button", { name: "Hide results", exact: true }),
+  ).toBeVisible();
+  await student.page.goto(`${base}/workspace?tab=results`);
+  await expect(student.page.getByText("4 / 5", { exact: true })).toBeVisible();
+  await expect(
+    student.page.getByText("Clear examples. Keep practicing.", { exact: true }),
+  ).toBeVisible();
+  await student.page.setViewportSize({ width: 390, height: 844 });
+  expect(
+    await student.page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  await student.page.screenshot({
+    path: "artifacts/results-live-mobile.png",
+    fullPage: true,
+  });
+  console.log(
+    JSON.stringify({
+      stage:
+        "create → MongoDB save → publish → join → MCQ + essay → submit → feedback → grade → release → mobile results",
+      passed: true,
+    }),
+  );
+  console.log(
+    JSON.stringify({
+      stage:
+        "student cannot read teacher API; answer keys and unreleased scores are hidden",
+      passed: true,
+    }),
+  );
+  // Exercise real browser policy events on separate exams, preserving the completed result above.
+  async function policyExam(title, maxViolations) {
+    return request(teacher.page, "/api/exams", "POST", {
+      ...exam,
+      title: `${run} ${title}`,
+      questions: [exam.questions[0]],
+      fields: [],
+      security: { ...exam.security, strictFocus: false, maxViolations },
+      startsAt: new Date(Date.now() - 1000).toISOString(),
+    });
+  }
+  async function enterPolicyExam(exam) {
+    await student.page.goto(`${base}/join/${exam.code}`);
+    await student.page.getByRole("checkbox").check();
+    await student.page.getByRole("button", { name: "Begin exam" }).click();
+    await student.page.waitForURL(/\/exam\//);
+    await student.page
+      .getByRole("heading", { name: "Which structure uses FIFO?" })
+      .waitFor();
+    return new URL(student.page.url()).pathname.split("/").pop();
+  }
+  const shortcutExam = await policyExam("shortcut policy", 1);
+  const shortcutId = await enterPolicyExam(shortcutExam);
+  await student.page.keyboard.press("F12");
+  await student.page.waitForURL(/\/feedback\//);
+  const shortcutAttempt = await request(
+    student.page,
+    `/api/attempts/${shortcutId}`,
+  );
+  expect(shortcutAttempt.attempt.status).toBe("terminated");
+  expect(shortcutAttempt.attempt.reason).toBe(
+    "Security violation limit reached",
+  );
+  await request(student.page, `/api/attempts/${shortcutId}/feedback`, "POST", {
+    rating: 4,
+    ease: 4,
+    comment: "Automated policy check",
+  });
+  const offlineExam = await policyExam("offline policy", 3);
+  const offlineId = await enterPolicyExam(offlineExam);
+  await student.context.setOffline(true);
+  await expect(
+    student.page.getByRole("heading", {
+      name: "Your exam has ended.",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await student.context.setOffline(false);
+  await student.page.waitForURL(/\/feedback\//);
+  const offlineAttempt = await request(
+    student.page,
+    `/api/attempts/${offlineId}`,
+  );
+  expect(offlineAttempt.attempt.status).toBe("terminated");
+  expect(offlineAttempt.attempt.reason).toBe("Internet connection lost");
+  console.log(
+    JSON.stringify({
+      stage: "F12 violation threshold + offline termination and reconnection",
+      passed: true,
+    }),
+  );
+} catch (error) {
+  console.error(error.message);
+  for (const context of browser.contexts())
+    for (const page of context.pages())
+      await page
+        .screenshot({
+          path: `artifacts/live-failure-${browser.contexts().indexOf(context)}.png`,
+          fullPage: true,
+        })
+        .catch(() => {});
+  process.exitCode = 1;
+} finally {
+  // A unique per-run address + private marker ensures no real user can be deleted.
+  for (const address of addresses) {
+    const matches = await clerk.users.getUserList({ emailAddress: [address] });
+    for (const user of matches.data) {
+      if (user.privateMetadata.invigiloE2E !== run) continue;
+      const owned = await database
+        .collection("exams")
+        .find({ ownerId: user.id })
+        .toArray();
+      await database.collection("attempts").deleteMany({
+        $or: [
+          { studentId: user.id },
+          { examId: { $in: owned.map((e) => e.id) } },
+        ],
+      });
+      await database.collection("exams").deleteMany({ ownerId: user.id });
+      await database.collection("profiles").deleteMany({ id: user.id });
+      await clerk.users.deleteUser(user.id);
+    }
+  }
+  await browser.close();
+  await mongo.close();
+  console.log(
+    JSON.stringify({
+      cleanup:
+        "Removed only accounts and database records marked for this test run.",
+    }),
+  );
+}
