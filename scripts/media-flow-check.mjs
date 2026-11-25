@@ -39,6 +39,35 @@ export async function runMediaChecks({
   await student.page
     .getByRole("button", { name: "Run all checks", exact: true })
     .click();
+  // Chrome's simulated camera can emit ended when the concurrent fake audio
+  // probe closes. Exercise the visible reconnect action once in that case;
+  // permission errors, timeouts and a failed reconnect must still fail.
+  await expect(
+    student.page.getByRole("button", { name: "Run all checks", exact: true }),
+  ).toBeEnabled({ timeout: 15000 });
+  if (
+    await student.page
+      .getByText("Camera disconnected — check it again before starting.", {
+        exact: true,
+      })
+      .isVisible()
+  ) {
+    await student.page
+      .getByRole("button", { name: "Check camera", exact: true })
+      .click();
+    await expect(
+      student.page.getByText("Camera ready — local preview only", {
+        exact: true,
+      }),
+    ).toBeVisible({ timeout: 15000 });
+    console.log(
+      JSON.stringify({
+        stage:
+          "reconnect a stopped Chrome simulated camera after the concurrent microphone probe",
+        passed: true,
+      }),
+    );
+  }
   await expect(
     student.page.getByText("Camera ready — local preview only", {
       exact: true,

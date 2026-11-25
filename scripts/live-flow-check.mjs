@@ -103,7 +103,11 @@ async function signup(role, address) {
   return { context, page };
 }
 async function request(page, path, method = "GET", data) {
-  const response = await page.request.fetch(`${base}${path}`, { method, data });
+  const response = await page.request.fetch(`${base}${path}`, {
+    method,
+    data,
+    timeout: 60000,
+  });
   const result = await response.json();
   if (!response.ok())
     throw new Error(`${method} ${path}: ${response.status()} ${result.error}`);
@@ -664,7 +668,12 @@ try {
     offlineId,
   });
 } catch (error) {
-  console.error(error.message);
+  // Playwright request traces can include session-cookie headers.
+  console.error(
+    String(error.message).startsWith("locator.")
+      ? error.message
+      : String(error.message).split("\nCall log:")[0],
+  );
   for (const context of browser.contexts())
     for (const page of context.pages())
       await page

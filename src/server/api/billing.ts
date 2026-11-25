@@ -3,12 +3,23 @@ import { randomUUID, createHash } from "node:crypto";
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { profile } from "@/lib/auth";
-import { hasPro, type BillingPlan, type BillingInvoice } from "@/lib/billing";
+import {
+  hasPro,
+  type BillingPlan,
+  type BillingInvoice,
+  type BillingFormSession,
+} from "@/lib/billing";
 import { db } from "@/lib/db";
 import { ApiError } from "@/lib/api-error";
 import { readPage } from "@/lib/pagination";
 import { body, json } from "../http";
-import { stripeClient, billingOrigin, proPriceIds } from "../stripe";
+import {
+  stripeClient,
+  stripePublishableKey,
+  billingOrigin,
+  proPriceIds,
+} from "../stripe";
+import { handleBillingManagement } from "../billing-management";
 import { subscriptionFor } from "../subscriptions";
 import {
   billingAccountFor,
@@ -30,7 +41,8 @@ export async function handleBilling(req: NextRequest, p: string[]) {
   const configured = !!(
     process.env.STRIPE_SECRET_KEY?.trim() &&
     proPriceIds().length &&
-    process.env.STRIPE_WEBHOOK_SECRET?.trim()
+    process.env.STRIPE_WEBHOOK_SECRET?.trim() &&
+    process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY?.trim()
   );
   if (p.length === 1 && req.method === "GET") {
     const prices = configured ? await recordingPrices() : [];
@@ -43,9 +55,18 @@ export async function handleBilling(req: NextRequest, p: string[]) {
       prices: priceSummary(prices),
       tax: await taxReadiness(prices),
       riskHold: subscription?.riskHold,
+      cancelAtPeriodEnd: subscription?.cancelAtPeriodEnd,
+      interval: subscription?.interval,
     };
     return json(plan);
   }
+  if (
+    p.length === 2 &&
+    ["management", "payment-method", "payment-method-save", "cancel"].includes(
+      p[1],
+    )
+  )
+    return handleBillingManagement(req, p[1], user, account);
   if (p.length === 2 && p[1] === "invoices" && req.method === "GET") {
     const { limit } = readPage(
       new URLSearchParams({
@@ -97,6 +118,7 @@ export async function handleBilling(req: NextRequest, p: string[]) {
     }
   }
   if (p[1] === "checkout") {
+    const publishableKey = stripePublishableKey();
     if (!configured)
       throw new ApiError(
         503,
@@ -120,6 +142,18 @@ export async function handleBilling(req: NextRequest, p: string[]) {
     if (tax.enabled && !tax.ready) throw new ApiError(503, tax.message);
     await ensureBillingAccount(user);
     return withBillingLock(user.id, async (account) => {
+      let pending = account.pending;
+      const previous = pending?.sessionId
+        ? await stripe.checkout.sessions.retrieve(pending.sessionId)
+        : null;
+      if (previous && stripeId(previous.customer) !== account.customerId)
+        throw new ApiError(409, "Checkout ownership needs support review.");
+      const reusable =
+        previous?.status === "open" &&
+        pending?.interval === interval &&
+        previous.ui_mode === "elements" &&
+        previous.client_secret &&
+        pending.ui === "elements";
       const subscriptions = await stripe.subscriptions.list({
         customer: account.customerId,
         status: "all",
@@ -127,38 +161,42 @@ export async function handleBilling(req: NextRequest, p: string[]) {
       });
       if (
         subscriptions.has_more ||
-        subscriptions.data.some((sub) =>
-          [
-            "active",
-            "trialing",
-            "past_due",
-            "unpaid",
-            "paused",
-            "incomplete",
-          ].includes(sub.status),
+        subscriptions.data.some(
+          (sub) =>
+            [
+              "active",
+              "trialing",
+              "past_due",
+              "unpaid",
+              "paused",
+              "incomplete",
+            ].includes(sub.status) &&
+            !(sub.status === "incomplete" && reusable),
         )
       )
         throw new ApiError(
           409,
           "A subscription already exists. Refresh your plan or use Manage subscription to avoid duplicate billing.",
         );
-      let pending = account.pending;
-      if (pending?.sessionId) {
-        const previous = await stripe.checkout.sessions.retrieve(
-          pending.sessionId,
-        );
-        if (
-          previous.status === "open" &&
-          pending.interval === interval &&
-          previous.url
-        )
-          return json({ url: previous.url });
+      if (previous) {
+        if (reusable && previous.client_secret)
+          return json({
+            kind: "subscription",
+            clientSecret: previous.client_secret,
+            publishableKey,
+            returnUrl: origin + "/workspace/billing?checkout=complete",
+            taxEnabled: tax.enabled,
+          } satisfies BillingFormSession);
         if (previous.status === "open")
           await stripe.checkout.sessions.expire(previous.id);
         pending = undefined;
       }
-      if (!pending || pending.interval !== interval)
-        pending = { key: randomUUID(), interval };
+      if (
+        !pending ||
+        pending.interval !== interval ||
+        pending.ui !== "elements"
+      )
+        pending = { key: randomUUID(), interval, ui: "elements" };
       const collection = (await db()).collection<BillingAccount>(
         "billingAccounts",
       );
@@ -174,6 +212,7 @@ export async function handleBilling(req: NextRequest, p: string[]) {
       const session = await stripe.checkout.sessions.create(
         {
           mode: "subscription",
+          ui_mode: "elements",
           customer: account.customerId,
           client_reference_id: user.id,
           line_items: [{ price: price.id, quantity: 1 }],
@@ -188,8 +227,7 @@ export async function handleBilling(req: NextRequest, p: string[]) {
                 billing_address_collection: "required" as const,
               }
             : {}),
-          success_url: origin + "/workspace/billing?checkout=complete",
-          cancel_url: origin + "/workspace/billing?checkout=cancelled",
+          return_url: origin + "/workspace/billing?checkout=complete",
         },
         { idempotencyKey: "invigilo-checkout-" + pending.key },
       );
@@ -197,18 +235,23 @@ export async function handleBilling(req: NextRequest, p: string[]) {
         { userId: user.id, lockToken: account.lockToken },
         { $set: { pending: { ...pending, sessionId: session.id } } },
       );
-      return json({ url: session.url });
+      if (!session.client_secret)
+        throw new ApiError(
+          502,
+          "Secure checkout is unavailable. Retry shortly.",
+        );
+      return json({
+        kind: "subscription",
+        clientSecret: session.client_secret,
+        publishableKey,
+        returnUrl: origin + "/workspace/billing?checkout=complete",
+        taxEnabled: tax.enabled,
+      } satisfies BillingFormSession);
     });
   }
-  if (p[1] === "portal") {
-    if (!account?.customerId)
-      throw new ApiError(409, "No Stripe billing account exists yet.");
-    const session = await stripe.billingPortal.sessions.create({
-      customer: account.customerId,
-      configuration:
-        process.env.STRIPE_PORTAL_CONFIGURATION_ID?.trim() || undefined,
-      return_url: origin + "/workspace/billing",
-    });
-    return json({ url: session.url });
-  }
+  if (p[1] === "portal")
+    throw new ApiError(
+      410,
+      "Manage your subscription inside Invigilo. Hosted billing is no longer used.",
+    );
 }

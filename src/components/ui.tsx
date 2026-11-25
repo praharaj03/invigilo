@@ -1,7 +1,8 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useRef } from "react";
-import { ShieldCheck, X, LoaderCircle } from "lucide-react";
+import { useId, useLayoutEffect, useRef } from "react";
+import { ShieldCheck, X } from "lucide-react";
+import { LoadingIndicator } from "./loading-indicator";
 export function Logo({ light = false }: { light?: boolean }) {
   return (
     <Link
@@ -16,13 +17,14 @@ export function Logo({ light = false }: { light?: boolean }) {
     </Link>
   );
 }
-export function Spinner() {
-  return (
-    <div className="loading" role="status">
-      <LoaderCircle className="spin" size={28} />
-      <span>Getting things ready…</span>
-    </div>
-  );
+export function Spinner({
+  label,
+  fullPage,
+}: {
+  label?: string;
+  fullPage?: boolean;
+}) {
+  return <LoadingIndicator label={label} fullPage={fullPage} />;
 }
 export function Modal({
   title,
@@ -36,7 +38,8 @@ export function Modal({
   wide?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  const titleId = useId();
+  useLayoutEffect(() => {
     const dialog = ref.current;
     dialog?.showModal();
     return () => dialog?.close();
@@ -45,13 +48,14 @@ export function Modal({
     <dialog
       ref={ref}
       className={`modal ${wide ? "wide" : ""}`}
+      aria-labelledby={titleId}
       onCancel={close}
       onClick={(e) => {
         if (e.target === e.currentTarget) close();
       }}
     >
       <div className="modal-head">
-        <h2>{title}</h2>
+        <h2 id={titleId}>{title}</h2>
         <button
           className="icon-button"
           aria-label="Close dialog"

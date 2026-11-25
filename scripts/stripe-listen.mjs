@@ -38,13 +38,16 @@ const child = spawn(executable, args, {
 });
 for (const stream of [child.stdout, child.stderr]) {
   let pending = "";
-  const print = (text) =>
+  const print = (text) => {
+    const secret = text.match(/whsec_[A-Za-z0-9]+/)?.[0];
+    if (secret && secret !== process.env.STRIPE_WEBHOOK_SECRET)
+      console.error(
+        "The local relay signing secret differs from server configuration. Run npm run stripe:setup, then restart the app and relay.",
+      );
     process.stdout.write(
-      text.replace(
-        /whsec_[A-Za-z0-9]+/g,
-        "[signing secret stored in .env.local]",
-      ),
+      text.replace(/whsec_[A-Za-z0-9]+/g, "[signing secret redacted]"),
     );
+  };
   stream.on("data", (chunk) => {
     pending += chunk.toString();
     const end = pending.lastIndexOf("\n");

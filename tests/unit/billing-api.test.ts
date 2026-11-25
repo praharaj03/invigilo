@@ -42,6 +42,7 @@ vi.mock("@/server/billing-sync", () => ({
     typeof value === "string" ? value : value?.id,
 }));
 vi.mock("@/server/stripe", () => ({
+  stripePublishableKey: () => "pk_test_fixture",
   proPriceIds: () => ["price_month", "price_year"],
   billingOrigin: () => "http://localhost:3000",
   stripeClient: () => ({
@@ -61,7 +62,12 @@ let account: {
   userId: string;
   customerId: string;
   lockToken: string;
-  pending?: { key: string; interval: string; sessionId?: string };
+  pending?: {
+    key: string;
+    interval: string;
+    sessionId?: string;
+    ui?: "elements";
+  };
 };
 function request(path: string, method = "GET", data?: unknown) {
   return new NextRequest("http://localhost/api/billing" + path, {
@@ -78,6 +84,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.stubEnv("STRIPE_SECRET_KEY", "unit-only");
   vi.stubEnv("STRIPE_WEBHOOK_SECRET", "unit-only");
+  vi.stubEnv("NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY", "pk_test_fixture");
   account = {
     userId: "teacher",
     customerId: "cus_owned",
@@ -99,7 +106,7 @@ beforeEach(() => {
   mocks.listSubscriptions.mockResolvedValue({ data: [], has_more: false });
   mocks.createCheckout.mockResolvedValue({
     id: "cs_created",
-    url: "https://checkout.stripe.com/fixture",
+    client_secret: "cs_fixture_secret_not_real",
   });
   mocks.update.mockImplementation(async (_filter, update) => {
     if (update.$set?.pending) account.pending = update.$set.pending;
@@ -189,6 +196,7 @@ describe("teacher recording billing API", () => {
     expect(mocks.createCheckout.mock.calls[0][0]).toMatchObject({
       customer: "cus_owned",
       mode: "subscription",
+      ui_mode: "elements",
       line_items: [{ price: "price_year", quantity: 1 }],
     });
     expect(
@@ -200,17 +208,50 @@ describe("teacher recording billing API", () => {
       key: "pending_fixture",
       interval: "month",
       sessionId: "cs_existing",
+      ui: "elements",
     };
     mocks.getCheckout.mockResolvedValue({
       status: "open",
-      url: "https://checkout.stripe.com/existing",
+      ui_mode: "elements",
+      customer: "cus_owned",
+      client_secret: "cs_existing_secret_not_real",
     });
     const response = await handleBilling(
       request("/checkout", "POST", { interval: "month" }),
       ["billing", "checkout"],
     );
     expect(await response!.json()).toEqual({
-      url: "https://checkout.stripe.com/existing",
+      kind: "subscription",
+      clientSecret: "cs_existing_secret_not_real",
+      publishableKey: "pk_test_fixture",
+      returnUrl: "http://localhost:3000/workspace/billing?checkout=complete",
+      taxEnabled: false,
+    });
+    expect(mocks.createCheckout).not.toHaveBeenCalled();
+  });
+  it("resumes the same incomplete checkout after a declined payment without creating a second one", async () => {
+    account.pending = {
+      key: "retry",
+      interval: "month",
+      ui: "elements",
+      sessionId: "cs_retry",
+    };
+    mocks.getCheckout.mockResolvedValue({
+      customer: "cus_owned",
+      status: "open",
+      ui_mode: "elements",
+      client_secret: "cs_retry_secret_fixture",
+    });
+    mocks.listSubscriptions.mockResolvedValue({
+      has_more: false,
+      data: [{ status: "incomplete" }],
+    });
+    const response = await handleBilling(request("/checkout", "POST", {}), [
+      "billing",
+      "checkout",
+    ]);
+    expect(await response!.json()).toMatchObject({
+      clientSecret: "cs_retry_secret_fixture",
     });
     expect(mocks.createCheckout).not.toHaveBeenCalled();
   });
@@ -227,6 +268,56 @@ describe("teacher recording billing API", () => {
     expect(mocks.createCheckout.mock.calls[1]).toEqual(
       mocks.createCheckout.mock.calls[0],
     );
+  });
+  it("expires a previous hosted checkout and returns secure fields instead of a redirect", async () => {
+    account.pending = {
+      key: "legacy",
+      interval: "month",
+      sessionId: "cs_legacy",
+    };
+    mocks.getCheckout.mockResolvedValue({
+      id: "cs_legacy",
+      customer: "cus_owned",
+      status: "open",
+      ui_mode: "hosted_page",
+      url: "https://checkout.stripe.com/old",
+    });
+    const response = await handleBilling(request("/checkout", "POST", {}), [
+      "billing",
+      "checkout",
+    ]);
+    expect(mocks.expireCheckout).toHaveBeenCalledWith("cs_legacy");
+    expect(await response!.json()).toMatchObject({
+      kind: "subscription",
+      clientSecret: "cs_fixture_secret_not_real",
+    });
+    const args = mocks.createCheckout.mock.calls[0][0];
+    expect(args.ui_mode).toBe("elements");
+    expect(args.success_url).toBeUndefined();
+    expect(args.cancel_url).toBeUndefined();
+  });
+  it("never returns a client secret for a checkout belonging to another customer", async () => {
+    account.pending = {
+      key: "existing",
+      interval: "month",
+      sessionId: "cs_wrong",
+      ui: "elements",
+    };
+    mocks.getCheckout.mockResolvedValue({
+      customer: "cus_other",
+      status: "open",
+      ui_mode: "elements",
+      client_secret: "never-return",
+    });
+    await expect(
+      handleBilling(request("/checkout", "POST", {}), ["billing", "checkout"]),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(mocks.createCheckout).not.toHaveBeenCalled();
+  });
+  it("does not create a hosted customer portal", async () => {
+    await expect(
+      handleBilling(request("/portal", "POST"), ["billing", "portal"]),
+    ).rejects.toMatchObject({ status: 410 });
   });
   it("blocks a second subscription for a delinquent customer", async () => {
     mocks.listSubscriptions.mockResolvedValue({

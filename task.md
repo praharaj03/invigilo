@@ -91,6 +91,15 @@ Implementation commit `38755ec` passed all local/live checks. The user explicitl
 - [x] Commit and push all media, Stripe, configuration and credit-reserve changes to `origin/main`: implementation `882a6b2`, including earlier media commits `38755ec` and `3adb4b1`.
 - [x] Inspect GitHub CI for the published changes and record the result in README.md: Verify Invigilo run `45633855549` passed installation, README maintenance, TypeScript, unit tests and production build. The repository's automatic Vercel check also reported success; deployed runtime flows were not tested.
 
+## Custom billing UI and loader
+
+- [x] Add an accessible branded loader for route transitions and existing data-loading states, with reduced-motion support.
+- [x] Replace hosted Stripe Checkout and portal redirects with Invigilo checkout, payment-detail updates and subscription controls using styled secure Elements.
+- [x] Preserve customer ownership, idempotency, signed-webhook entitlements, tax readiness, free exam access and the paid API credit reserve.
+- [x] Preserve the requested final 15-character sign-up/reset minimum; restore the original form and verify Clerk's uncached policy still enforces 15 with compromised-password protection enabled.
+- [x] Document setup and limits; verify 120 unit tests, TypeScript, production build, custom checkout/management, responsive secure fields, loader states and the complete isolated exam/media/browser regression. Production dependency audit: zero vulnerabilities. Clean tagged test resources; retain documented Stripe test history only.
+- [ ] Commit and push the verified changes, then inspect GitHub CI.
+
 ## Deployment prerequisite
 
 Clerk, MongoDB, and private Blob credentials are configured in ignored .env.local; the complete local live flow including uploads has been verified. The private invigilo-uploads store (bom1) is linked to the Development environment of the Vercel project invigilo. The existing MongoDB database name is preserved. Native MongoDB connections require a Node.js host such as Vercel; Sites' Cloudflare Worker runtime cannot host this backend. The authorized Git push triggered the repository's existing Vercel integration, which reported success. Deployed runtime flows and environment parity have not been verified.

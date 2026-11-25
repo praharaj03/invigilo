@@ -28,6 +28,8 @@
     "@clerk/nextjs": "7.10.5",
     "@clerk/shared": "4.48.1",
     "@mediapipe/tasks-vision": "1.2.3",
+    "@stripe/react-stripe-js": "7.1.0",
+    "@stripe/stripe-js": "10.4.0",
     "@vercel/blob": "2.9.0",
     "lucide-react": "1.77.0",
     "mongodb": "7.9.1",

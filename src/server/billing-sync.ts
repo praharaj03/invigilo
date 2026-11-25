@@ -82,6 +82,8 @@ export async function reconcileTeacherBilling(userId: string) {
       source: "stripe",
       updatedAt: new Date().toISOString(),
       riskHold: !!alert,
+      cancelAtPeriodEnd: subscription?.cancel_at_period_end ?? false,
+      interval: item?.price.recurring?.interval === "year" ? "year" : "month",
       riskReason: alert ? "A subscription payment needs billing review." : "",
     };
     // Keep operational risk holds until an operator resolves the related alert.

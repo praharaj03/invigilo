@@ -11,7 +11,14 @@ export interface BillingAccount {
   customerId: string;
   lockUntil?: number;
   lockToken?: string;
-  pending?: { key: string; interval: "month" | "year"; sessionId?: string };
+  pending?: {
+    key: string;
+    interval: "month" | "year";
+    sessionId?: string;
+    ui?: "elements";
+  };
+  pendingSetup?: { key: string; intentId?: string };
+  lastSetupIntentId?: string;
 }
 export async function billingAccountFor(userId: string) {
   const stored = await (

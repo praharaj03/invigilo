@@ -1,5 +1,6 @@
 ﻿import { chromium } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
+import { expect } from "@playwright/test";
 await mkdir("artifacts", { recursive: true });
 const browser = await chromium.launch({ channel: "msedge", headless: true });
 const base = process.env.TEST_BASE_URL || "http://localhost:3000";
@@ -69,6 +70,72 @@ try {
   await page.evaluate(() =>
     localStorage.setItem("invigilo-demo-v1", "stale-demo"),
   );
+  let releaseSession;
+  const sessionWait = new Promise((resolve) => {
+    releaseSession = resolve;
+  });
+  await page.route("**/api/session", async (route) => {
+    await sessionWait;
+    await route.fulfill({
+      status: 401,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "Sign in required." }),
+    });
+  });
+  try {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto(`${base}/workspace/new`, { waitUntil: "domcontentloaded" });
+    const loader = page
+      .getByRole("status")
+      .filter({ hasText: "Getting things ready" });
+    await expect(loader).toBeVisible();
+    expect(await loader.getAttribute("aria-live")).toBe("polite");
+    expect(
+      await page
+        .locator(".loader-orbit")
+        .evaluate((node) => getComputedStyle(node).animationName),
+    ).toBe("none");
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+    await page.screenshot({
+      path: "artifacts/loader-mobile.png",
+      fullPage: true,
+    });
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    expect(
+      await page
+        .locator(".loader-orbit")
+        .evaluate((node) => getComputedStyle(node).animationName),
+    ).toBe("spin");
+    await page.screenshot({
+      path: "artifacts/loader-desktop.png",
+      fullPage: true,
+    });
+    expect(await page.locator('script[src*="js.stripe.com"]').count()).toBe(0);
+    releaseSession();
+    await page
+      .getByRole("heading", { name: "A focused space, just for you." })
+      .waitFor();
+    await expect(loader).toHaveCount(0);
+    console.log(
+      JSON.stringify({
+        page: "branded loader",
+        desktopAndMobile: true,
+        reducedMotion: true,
+        politeStatus: true,
+        disappearsAfterResponse: true,
+        eagerStripeScripts: 0,
+      }),
+    );
+  } finally {
+    releaseSession();
+    await page.unroute("**/api/session");
+    await page.setViewportSize({ width: 390, height: 844 });
+  }
   await page.goto(`${base}/workspace/new`, { waitUntil: "domcontentloaded" });
   await page
     .getByRole("heading", { name: "A focused space, just for you." })

@@ -22,6 +22,7 @@ if (
 if (
   !process.env.STRIPE_PRO_PRICE_ID ||
   !process.env.STRIPE_PRO_ANNUAL_PRICE_ID ||
+  !process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY?.startsWith("pk_test_") ||
   !process.env.STRIPE_WEBHOOK_SECRET
 )
   throw new Error("Run npm run stripe:setup first.");
@@ -96,6 +97,33 @@ async function api(page, path, method = "GET", data) {
     );
   return value;
 }
+async function fillCard(page, number) {
+  let paymentFrame;
+  await until(
+    async () => {
+      for (const frame of page.frames()) {
+        const cardTab = frame.getByRole("tab", { name: "Card", exact: true });
+        if (await cardTab.isVisible().catch(() => false)) await cardTab.click();
+        const input = frame.locator('input[name="number"]');
+        if (await input.isVisible().catch(() => false)) {
+          paymentFrame = frame;
+          return true;
+        }
+      }
+      return false;
+    },
+    "The custom checkout did not display secure card fields.",
+    45000,
+  );
+  const country = paymentFrame.locator('select[name="country"]');
+  if (await country.isVisible().catch(() => false))
+    await country.selectOption("US");
+  await paymentFrame.locator('input[name="number"]').fill(number);
+  await paymentFrame.locator('input[name="expiry"]').fill("12/30");
+  await paymentFrame.locator('input[name="cvc"]').fill("123");
+  const postal = paymentFrame.locator('input[name="postalCode"]');
+  if (await postal.isVisible().catch(() => false)) await postal.fill("12345");
+}
 try {
   await mkdir("artifacts", { recursive: true });
   await mongo.connect();
@@ -112,26 +140,6 @@ try {
     COPYLEAKS_EMAIL: "",
     COPYLEAKS_API_KEY: "",
   };
-  server = spawn(
-    process.execPath,
-    [
-      "node_modules/next/dist/bin/next",
-      "start",
-      "--hostname",
-      "0.0.0.0",
-      "--port",
-      String(port),
-    ],
-    { env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] },
-  );
-  collect(server);
-  await until(async () => {
-    try {
-      return (await fetch(base)).ok;
-    } catch {
-      return false;
-    }
-  }, "Billing verification server did not start.");
   let executable = "stripe";
   const args = [
     "listen",
@@ -170,9 +178,15 @@ try {
     stdio: ["ignore", "pipe", "pipe"],
   });
   let listenerReady = false;
+  let listenerGreeting = "";
   for (const stream of [listener.stdout, listener.stderr])
     stream.on("data", (chunk) => {
-      if (/Ready!/.test(chunk.toString())) listenerReady = true;
+      listenerGreeting = (listenerGreeting + chunk.toString()).slice(-4000);
+      const secret = listenerGreeting.match(/whsec_[A-Za-z0-9]+/)?.[0];
+      if (/Ready!/.test(listenerGreeting) && secret) {
+        env.STRIPE_WEBHOOK_SECRET = secret;
+        listenerReady = true;
+      }
     });
   collect(listener);
   await until(
@@ -180,6 +194,26 @@ try {
     "Stripe webhook forwarding did not become ready.",
     30000,
   );
+  server = spawn(
+    process.execPath,
+    [
+      "node_modules/next/dist/bin/next",
+      "start",
+      "--hostname",
+      "0.0.0.0",
+      "--port",
+      String(port),
+    ],
+    { env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] },
+  );
+  collect(server);
+  await until(async () => {
+    try {
+      return (await fetch(base)).ok;
+    } catch {
+      return false;
+    }
+  }, "Billing verification server did not start.");
   await clerkSetup();
   browser = await chromium.launch({ channel: "chrome", headless: true });
   async function login(role) {
@@ -189,6 +223,7 @@ try {
       viewport: { width: 1440, height: 1000 },
     });
     const page = await context.newPage();
+    page.setDefaultTimeout(30000);
     await setupClerkTestingToken({ page });
     await page.goto(base + "/sign-up", { waitUntil: "domcontentloaded" });
     await page.getByLabel("Your name").fill("E2E " + role + " " + run);
@@ -235,11 +270,13 @@ try {
   const first = await api(teacher.page, "/api/billing/checkout", "POST", {
     interval: "month",
   });
-  expect(first.url).toContain("checkout.stripe.com");
+  expect(first.kind).toBe("subscription");
+  expect(typeof first.clientSecret === "string").toBe(true);
+  expect(first.url).toBeUndefined();
   const again = await api(teacher.page, "/api/billing/checkout", "POST", {
     interval: "month",
   });
-  expect(again.url).toBe(first.url);
+  expect(again.clientSecret === first.clientSecret).toBe(true);
   let account = await database
     .collection("billingAccounts")
     .findOne({ userId: teacher.user.id });
@@ -273,28 +310,146 @@ try {
   console.log(
     JSON.stringify({
       stage:
-        "real monthly/annual Checkout, duplicate-session reuse, and success redirect cannot activate recording",
+        "real monthly/annual Elements sessions, duplicate-session reuse, and return URL cannot activate recording",
       passed: true,
     }),
   );
-  const method = await stripe.paymentMethods.attach("pm_card_visa", {
-    customer: account.customerId,
+  await teacher.page
+    .getByRole("button", { name: "Subscribe for recording", exact: true })
+    .click();
+  await fillCard(teacher.page, "4000000000000002");
+  await teacher.page
+    .getByRole("checkbox", { name: /I agree to a recurring subscription/ })
+    .check();
+  await teacher.page.getByRole("button", { name: /^Subscribe ·/ }).click();
+  await expect(
+    teacher.page.locator(".custom-payment-form [role=alert]"),
+  ).toContainText(/declined|failed/i, { timeout: 30000 });
+  expect((await api(teacher.page, "/api/billing")).pro).toBe(false);
+  const retryAccount = await database
+    .collection("billingAccounts")
+    .findOne({ userId: teacher.user.id });
+  sessions.add(retryAccount.pending.sessionId);
+  await teacher.page
+    .getByRole("button", { name: "Back to plans", exact: true })
+    .click();
+  await teacher.page
+    .getByRole("button", { name: "Subscribe for recording", exact: true })
+    .click();
+  await fillCard(teacher.page, "4242424242424242");
+  expect(
+    (
+      await database
+        .collection("billingAccounts")
+        .findOne({ userId: teacher.user.id })
+    ).pending.sessionId,
+  ).toBe(retryAccount.pending.sessionId);
+  expect(new URL(teacher.page.url()).origin).toBe(base);
+  const paymentFrame = teacher.page
+    .frames()
+    .find((frame) => frame.url().includes("elements-inner-payment"));
+  const paymentBounds = await teacher.page
+    .locator(".billing-payment-element")
+    .boundingBox();
+  expect(paymentBounds.width).toBeGreaterThan(400);
+  if (paymentFrame) {
+    const frameBounds = await (await paymentFrame.frameElement()).boundingBox();
+    console.log(
+      JSON.stringify({
+        stage: "custom payment layout",
+        containerWidth: paymentBounds.width,
+        iframeWidth: frameBounds?.width,
+      }),
+    );
+  }
+  await teacher.page.screenshot({
+    path: "artifacts/custom-checkout-desktop.png",
+    fullPage: true,
+    animations: "disabled",
   });
-  await stripe.customers.update(account.customerId, {
-    invoice_settings: { default_payment_method: method.id },
-    metadata: { invigiloE2E: run, invigiloUserId: teacher.user.id },
+  await teacher.page.setViewportSize({ width: 390, height: 844 });
+  await expect(teacher.page.locator("aside.sidebar")).not.toBeInViewport();
+  for (const frame of teacher.page.frames()) {
+    const numberInput = frame.locator('input[name="number"]');
+    if (await numberInput.isVisible().catch(() => false)) {
+      await expect
+        .poll(async () => {
+          const box = await (await frame.frameElement()).boundingBox();
+          const root = await teacher.page
+            .locator(".billing-payment-element")
+            .boundingBox();
+          return Math.abs((box?.width || 0) - (root?.width || 0));
+        })
+        .toBeLessThan(12);
+      break;
+    }
+  }
+  expect(
+    await teacher.page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  await teacher.page.screenshot({
+    path: "artifacts/custom-checkout-mobile.png",
+    fullPage: true,
+    animations: "disabled",
   });
-  const subscription = await stripe.subscriptions.create({
-    customer: account.customerId,
-    items: [{ price: process.env.STRIPE_PRO_PRICE_ID }],
-    default_payment_method: method.id,
-    payment_behavior: "error_if_incomplete",
-    metadata: { invigiloE2E: run },
-  });
-  subscriptions.add(subscription.id);
+  await teacher.page
+    .getByRole("checkbox", { name: /I agree to a recurring subscription/ })
+    .check();
+  await teacher.page.getByRole("button", { name: /^Subscribe ·/ }).click();
   await until(
     async () => (await api(teacher.page, "/api/billing")).pro,
     "Signed subscription/invoice webhooks did not activate recording.",
+  );
+  const record = await database
+    .collection("subscriptions")
+    .findOne({ userId: teacher.user.id });
+  const subscription = await stripe.subscriptions.retrieve(
+    record.subscriptionId,
+  );
+  subscriptions.add(subscription.id);
+  await teacher.page.setViewportSize({ width: 1440, height: 1000 });
+  await teacher.page.goto(base + "/workspace/billing", {
+    waitUntil: "domcontentloaded",
+  });
+  await teacher.page
+    .getByRole("button", { name: "Manage subscription", exact: true })
+    .click();
+  await expect(
+    teacher.page.getByRole("heading", { name: "Payment method", exact: true }),
+  ).toBeVisible();
+  await teacher.page
+    .getByRole("button", { name: "Update payment method", exact: true })
+    .click();
+  await fillCard(teacher.page, "5555555555554444");
+  await teacher.page
+    .getByRole("checkbox", { name: /I authorize this payment method/ })
+    .check();
+  await teacher.page
+    .getByRole("button", { name: "Save payment method", exact: true })
+    .click();
+  await until(
+    async () =>
+      (await api(teacher.page, "/api/billing/management")).paymentMethod
+        ?.last4 === "4444",
+    "Custom payment method form did not update the owned account.",
+  );
+  const updatedSubscription = await stripe.subscriptions.retrieve(
+    subscription.id,
+  );
+  const method = {
+    id:
+      typeof updatedSubscription.default_payment_method === "string"
+        ? updatedSubscription.default_payment_method
+        : updatedSubscription.default_payment_method.id,
+  };
+  console.log(
+    JSON.stringify({
+      stage:
+        "in-app Elements checkout, declined payment recovery, same-session retry, real test payment and custom saved-method update",
+      passed: true,
+    }),
   );
   const invoices = await api(teacher.page, "/api/billing/invoices?limit=1");
   expect(invoices.items[0].status).toBe("paid");
@@ -313,8 +468,8 @@ try {
     ).status(),
   ).toBe(409);
   expect(
-    (await api(teacher.page, "/api/billing/portal", "POST")).url,
-  ).toContain("billing.stripe.com");
+    (await teacher.page.request.post(base + "/api/billing/portal")).status(),
+  ).toBe(410);
   await teacher.page.goto(base + "/workspace/billing", {
     waitUntil: "domcontentloaded",
   });
@@ -326,6 +481,23 @@ try {
       .getByRole("link", { name: "Download PDF", exact: true })
       .first(),
   ).toBeVisible();
+  await teacher.page
+    .getByRole("button", { name: "View invoice", exact: true })
+    .first()
+    .click();
+  await expect(
+    teacher.page.getByRole("dialog", { name: "Invoice details" }),
+  ).toBeVisible();
+  await teacher.page
+    .getByRole("button", { name: "Close dialog", exact: true })
+    .click();
+  expect(
+    await teacher.page
+      .locator(
+        'a[href*="checkout.stripe.com"],a[href*="billing.stripe.com"],a[href*="invoice.stripe.com"]',
+      )
+      .count(),
+  ).toBe(0);
   await teacher.page.screenshot({
     path: "artifacts/stripe-billing-desktop.png",
     fullPage: true,
@@ -348,15 +520,47 @@ try {
   console.log(
     JSON.stringify({
       stage:
-        "real test payment and signed webhook activation, owned invoice/PDF, portal, duplicate-billing denial, mobile UI and student denial",
+        "signed webhook activation, custom invoice view/PDF, hosted-portal removal, duplicate-billing denial, mobile UI and student denial",
       passed: true,
     }),
   );
-  await stripe.subscriptions.update(subscription.id, {
-    cancel_at_period_end: true,
-  });
+  await teacher.page.setViewportSize({ width: 1440, height: 1000 });
+  await teacher.page
+    .getByRole("button", { name: "Manage subscription", exact: true })
+    .click();
+  await teacher.page
+    .getByRole("button", { name: "Cancel renewal", exact: true })
+    .click();
+  await expect(
+    teacher.page.getByRole("dialog", { name: "Stop subscription renewal?" }),
+  ).toBeVisible();
+  await teacher.page
+    .getByRole("button", { name: "Confirm cancellation", exact: true })
+    .click();
+  await expect(
+    teacher.page.getByRole("button", { name: "Resume renewal", exact: true }),
+  ).toBeVisible();
+  expect(
+    (await stripe.subscriptions.retrieve(subscription.id)).cancel_at_period_end,
+  ).toBe(true);
   await api(teacher.page, "/api/billing/refresh", "POST");
   expect((await api(teacher.page, "/api/billing")).pro).toBe(true);
+  await teacher.page
+    .getByRole("button", { name: "Resume renewal", exact: true })
+    .click();
+  await expect(
+    teacher.page.getByRole("button", { name: "Cancel renewal", exact: true }),
+  ).toBeVisible();
+  expect(
+    (await stripe.subscriptions.retrieve(subscription.id)).cancel_at_period_end,
+  ).toBe(false);
+  console.log(
+    JSON.stringify({
+      stage:
+        "custom cancellation confirmation, access through paid period and renewal resume",
+      passed: true,
+    }),
+  );
   await stripe.subscriptions.cancel(subscription.id);
   await until(
     async () => !(await api(teacher.page, "/api/billing")).pro,
@@ -423,10 +627,9 @@ try {
       );
     }
   console.error(
-    String(error.message).replace(
-      /(?:sk|rk|pk)_(?:test|live)_[A-Za-z0-9]+/g,
-      "[redacted]",
-    ),
+    String(error.message)
+      .split("\nCall log:")[0]
+      .replace(/(?:sk|rk|pk)_(?:test|live)_[A-Za-z0-9]+/g, "[redacted]"),
   );
   console.error(logs);
   process.exitCode = 1;

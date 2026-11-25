@@ -1,11 +1,23 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import { api, dateLabel } from "@/lib/client";
-import type { BillingPlan, BillingInvoice } from "@/lib/billing";
+import type {
+  BillingPlan,
+  BillingInvoice,
+  BillingFormSession,
+  BillingPrice,
+} from "@/lib/billing";
 import { DEMO } from "@/lib/config";
 import { useApp } from "./providers";
 import { Shell } from "./shell";
-import { Spinner } from "./ui";
+import { Spinner, Modal } from "./ui";
+import { SubscriptionManager } from "./subscription-manager";
+
+const BillingPaymentForm = dynamic(() => import("./billing-payment-form"), {
+  ssr: false,
+  loading: () => <Spinner label="Opening secure payment fields…" />,
+});
 
 function money(amount: number, currency: string) {
   return new Intl.NumberFormat("en", { style: "currency", currency }).format(
@@ -22,13 +34,23 @@ export function BillingPage() {
   const [after, setAfter] = useState<string | null>(null);
   const [invoicesLoaded, setInvoicesLoaded] = useState(false);
   const [invoiceBusy, setInvoiceBusy] = useState(false);
+  const [form, setForm] = useState<{
+    session: BillingFormSession;
+    price?: BillingPrice;
+  }>();
+  const [managing, setManaging] = useState(false);
+  const [viewInvoice, setViewInvoice] = useState<BillingInvoice>();
+  const [message, setMessage] = useState("");
+  const [returnedSetup, setReturnedSetup] = useState<string>();
   const load = useCallback(
     async (refresh = false) => {
       if (user?.role !== "teacher" || DEMO) return;
       setError("");
       try {
         if (refresh) await api("/api/billing/refresh", "POST");
-        setPlan(await api("/api/billing"));
+        const current = await api<BillingPlan>("/api/billing");
+        setPlan(current);
+        if (current.pro && current.interval) setInterval(current.interval);
       } catch (err) {
         setError((err as Error).message);
       }
@@ -39,26 +61,70 @@ export function BillingPage() {
     setInvoices([]);
     setInvoicesLoaded(false);
     setAfter(null);
-    void load(
-      new URLSearchParams(window.location.search).get("checkout") ===
-        "complete",
+    setForm(undefined);
+    setManaging(false);
+    const url = new URL(window.location.href);
+    const checkout = url.searchParams.get("checkout") === "complete";
+    const setupIntentId =
+      url.searchParams.get("payment_method") === "complete"
+        ? url.searchParams.get("setup_intent")
+        : null;
+    for (const key of [
+      "checkout",
+      "payment_method",
+      "setup_intent",
+      "setup_intent_client_secret",
+      "redirect_status",
+    ])
+      url.searchParams.delete(key);
+    window.history.replaceState(
+      window.history.state,
+      "",
+      url.pathname + url.search + url.hash,
     );
+    if (setupIntentId && /^seti_[A-Za-z0-9]+$/.test(setupIntentId)) {
+      setReturnedSetup(setupIntentId);
+      void api("/api/billing/payment-method-save", "POST", { setupIntentId })
+        .then(() => {
+          setReturnedSetup(undefined);
+          setMessage("Payment method saved for future subscription payments.");
+          return load(true);
+        })
+        .catch((err) => setError((err as Error).message));
+    } else void load(checkout);
   }, [load]);
-  async function open(type: "checkout" | "portal") {
+  async function open(type: "checkout" | "payment-method") {
     setBusy(true);
+    setMessage("");
     try {
-      const result = await api<{ url: string }>(
+      const session = await api<BillingFormSession>(
         "/api/billing/" + type,
         "POST",
         type === "checkout" ? { interval } : undefined,
       );
-      if (!result.url)
-        throw new Error("Billing did not return a link. Please retry.");
-      window.location.assign(result.url);
+      setForm({ session, price: type === "checkout" ? price : undefined });
+      window.scrollTo({
+        top: 0,
+        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+          ? "instant"
+          : "smooth",
+      });
     } catch (err) {
       toast((err as Error).message, true);
+    } finally {
       setBusy(false);
     }
+  }
+  async function paymentComplete() {
+    const setup = form?.session.kind === "payment-method";
+    setForm(undefined);
+    setMessage(
+      setup
+        ? "Payment method saved for future subscription payments."
+        : "Payment submitted. Recording activates after payment confirmation. Refresh your plan if it is still processing.",
+    );
+    if (setup) setManaging(true);
+    await load(true);
   }
   async function loadInvoices(more = false) {
     setInvoiceBusy(true);
@@ -105,7 +171,44 @@ export function BillingPage() {
               </button>
             </div>
           )}
-          {!plan && !DEMO && !error ? (
+          {returnedSetup && (
+            <button
+              className="button secondary"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  await api("/api/billing/payment-method-save", "POST", {
+                    setupIntentId: returnedSetup,
+                  });
+                  setReturnedSetup(undefined);
+                  setMessage("Payment method saved.");
+                  await load(true);
+                } catch (err) {
+                  toast((err as Error).message, true);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              Retry saving verified payment method
+            </button>
+          )}
+          {message && (
+            <p className="callout" role="status">
+              {message}
+            </p>
+          )}
+          {form && user ? (
+            <BillingPaymentForm
+              session={form.session}
+              price={form.price}
+              email={user.email}
+              name={user.name}
+              complete={paymentComplete}
+              close={() => setForm(undefined)}
+            />
+          ) : !plan && !DEMO && !error ? (
             <Spinner />
           ) : (
             <div className="billing-plans">
@@ -145,6 +248,7 @@ export function BillingPage() {
                       (interval === "month" ? "primary" : "secondary")
                     }
                     aria-pressed={interval === "month"}
+                    disabled={busy}
                     onClick={() => setInterval("month")}
                   >
                     Monthly
@@ -155,6 +259,7 @@ export function BillingPage() {
                       (interval === "year" ? "primary" : "secondary")
                     }
                     aria-pressed={interval === "year"}
+                    disabled={busy}
                     onClick={() => setInterval("year")}
                   >
                     Yearly
@@ -166,7 +271,10 @@ export function BillingPage() {
                 </p>
                 {plan?.pro && plan.currentPeriodEnd && (
                   <p className="field-help">
-                    Current paid period ends {dateLabel(plan.currentPeriodEnd)}.
+                    {plan.cancelAtPeriodEnd
+                      ? "Renewal stopped. Recording access ends"
+                      : "Current paid period ends"}{" "}
+                    {dateLabel(plan.currentPeriodEnd)}.
                   </p>
                 )}
                 {plan?.riskHold && (
@@ -181,14 +289,20 @@ export function BillingPage() {
                     disabled={busy || !plan?.configured || !price || plan.pro}
                     onClick={() => void open("checkout")}
                   >
-                    {plan?.pro ? "Recording active" : "Subscribe for recording"}
+                    {busy
+                      ? "Preparing…"
+                      : plan?.pro
+                        ? "Recording active"
+                        : "Subscribe for recording"}
                   </button>
                   <button
                     className="button secondary"
                     disabled={busy || !plan?.canManage || !plan.configured}
-                    onClick={() => void open("portal")}
+                    onClick={() => setManaging((value) => !value)}
                   >
-                    Manage subscription
+                    {managing
+                      ? "Hide subscription details"
+                      : "Manage subscription"}
                   </button>
                   <button
                     className="text-link"
@@ -211,89 +325,136 @@ export function BillingPage() {
                 {plan && (
                   <p className="field-help">
                     {plan.tax.enabled && plan.tax.ready
-                      ? "Prices are before applicable tax. Stripe shows the final total before payment."
+                      ? "Prices are before applicable tax. Your final total appears before you confirm payment."
                       : "Tax collection is not enabled yet. The site owner must finish tax setup before launch."}
                   </p>
                 )}
               </section>
             </div>
           )}
-          <section className="panel billing-invoices">
-            <h2>Your invoices</h2>
-            <p>Subscription invoices and payment status from Stripe.</p>
-            <button
-              className="button secondary small"
-              disabled={invoiceBusy || !plan?.canManage || !plan.configured}
-              onClick={() => void loadInvoices()}
-            >
-              {invoiceBusy
-                ? "Loading…"
-                : invoicesLoaded
-                  ? "Refresh invoices"
-                  : "View invoices"}
-            </button>
-            {invoicesLoaded && !invoices.length && <p>No invoices yet.</p>}
-            {!!invoices.length && (
-              <div className="table-scroll">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Invoice</th>
-                      <th>Date</th>
-                      <th>Status</th>
-                      <th>Amount paid</th>
-                      <th>Documents</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {invoices.map((invoice) => (
-                      <tr key={invoice.id}>
-                        <td>{invoice.number || invoice.id}</td>
-                        <td>
-                          {dateLabel(
-                            new Date(invoice.created * 1000).toISOString(),
-                          )}
-                        </td>
-                        <td>{invoice.status}</td>
-                        <td>{money(invoice.amountPaid, invoice.currency)}</td>
-                        <td>
-                          {invoice.hostedUrl && (
-                            <a
+          {!form && managing && (
+            <SubscriptionManager
+              updatePaymentMethod={() => void open("payment-method")}
+              changed={() => load(true)}
+            />
+          )}
+          {!form && (
+            <section className="panel billing-invoices">
+              <h2>Your invoices</h2>
+              <p>Subscription invoices and payment status from Stripe.</p>
+              <button
+                className="button secondary small"
+                disabled={invoiceBusy || !plan?.canManage || !plan.configured}
+                onClick={() => void loadInvoices()}
+              >
+                {invoiceBusy
+                  ? "Loading…"
+                  : invoicesLoaded
+                    ? "Refresh invoices"
+                    : "View invoices"}
+              </button>
+              {invoicesLoaded && !invoices.length && <p>No invoices yet.</p>}
+              {!!invoices.length && (
+                <div className="table-scroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Invoice</th>
+                        <th>Date</th>
+                        <th>Status</th>
+                        <th>Amount paid</th>
+                        <th>Documents</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {invoices.map((invoice) => (
+                        <tr key={invoice.id}>
+                          <td>{invoice.number || invoice.id}</td>
+                          <td>
+                            {dateLabel(
+                              new Date(invoice.created * 1000).toISOString(),
+                            )}
+                          </td>
+                          <td>{invoice.status}</td>
+                          <td>{money(invoice.amountPaid, invoice.currency)}</td>
+                          <td>
+                            <button
                               className="text-link"
-                              href={invoice.hostedUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
+                              onClick={() => setViewInvoice(invoice)}
                             >
                               View invoice
-                            </a>
-                          )}{" "}
-                          {invoice.downloadUrl && (
-                            <a
-                              className="text-link"
-                              href={invoice.downloadUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                            >
-                              Download PDF
-                            </a>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            {after && (
-              <button
-                className="text-link"
-                disabled={invoiceBusy}
-                onClick={() => void loadInvoices(true)}
-              >
-                Load more invoices
-              </button>
-            )}
-          </section>
+                            </button>{" "}
+                            {invoice.downloadUrl && (
+                              <a
+                                className="text-link"
+                                href={invoice.downloadUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                              >
+                                Download PDF
+                              </a>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              {after && (
+                <button
+                  className="text-link"
+                  disabled={invoiceBusy}
+                  onClick={() => void loadInvoices(true)}
+                >
+                  Load more invoices
+                </button>
+              )}
+            </section>
+          )}
+          {viewInvoice && (
+            <Modal
+              title="Invoice details"
+              close={() => setViewInvoice(undefined)}
+            >
+              <dl className="invoice-details">
+                <div>
+                  <dt>Invoice</dt>
+                  <dd>{viewInvoice.number || "Subscription invoice"}</dd>
+                </div>
+                <div>
+                  <dt>Date</dt>
+                  <dd>
+                    {dateLabel(
+                      new Date(viewInvoice.created * 1000).toISOString(),
+                    )}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Status</dt>
+                  <dd>{viewInvoice.status}</dd>
+                </div>
+                <div>
+                  <dt>Amount paid</dt>
+                  <dd>{money(viewInvoice.amountPaid, viewInvoice.currency)}</dd>
+                </div>
+                <div>
+                  <dt>Original amount due</dt>
+                  <dd>{money(viewInvoice.amountDue, viewInvoice.currency)}</dd>
+                </div>
+              </dl>
+              {viewInvoice.downloadUrl && (
+                <a
+                  className="button secondary"
+                  href={viewInvoice.downloadUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Download invoice PDF
+                </a>
+              )}
+            </Modal>
+          )}
         </>
       )}
     </Shell>

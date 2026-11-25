@@ -9,6 +9,8 @@ export interface SubscriptionRecord {
   updatedAt: string;
   riskHold?: boolean;
   riskReason?: string;
+  cancelAtPeriodEnd?: boolean;
+  interval?: "month" | "year";
 }
 export function hasPro(
   subscription: SubscriptionRecord | null,
@@ -41,6 +43,8 @@ export interface BillingPlan {
   prices: BillingPrice[];
   tax: { enabled: boolean; ready: boolean; message: string };
   riskHold?: boolean;
+  cancelAtPeriodEnd?: boolean;
+  interval?: "month" | "year";
 }
 export interface BillingInvoice {
   id: string;
@@ -52,4 +56,25 @@ export interface BillingInvoice {
   created: number;
   hostedUrl: string | null;
   downloadUrl: string | null;
+}
+
+export interface BillingFormSession {
+  kind: "subscription" | "payment-method";
+  clientSecret: string;
+  publishableKey: string;
+  returnUrl: string;
+  taxEnabled?: boolean;
+  confirmedSetupIntentId?: string;
+}
+
+export interface BillingManagement {
+  subscription: {
+    status: string;
+    cancelAtPeriodEnd: boolean;
+    currentPeriodEnd: string;
+    amount: number | null;
+    currency: string;
+    interval: string | null;
+  } | null;
+  paymentMethod: { label: string; last4?: string; expiry?: string } | null;
 }

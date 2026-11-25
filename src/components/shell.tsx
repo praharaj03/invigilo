@@ -45,7 +45,7 @@ export function Shell({
       setSaving(false);
     }
   }
-  if (loading) return <Spinner />;
+  if (loading) return <Spinner fullPage />;
   if (!user && !signedIn)
     return (
       <main className="onboarding">

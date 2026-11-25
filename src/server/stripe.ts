@@ -20,6 +20,25 @@ export function stripeClient() {
     timeout: 15000,
   });
 }
+export function stripePublishableKey() {
+  const key = process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY?.trim();
+  if (!key || !/^pk_(test|live)_[A-Za-z0-9]+$/.test(key))
+    throw new ApiError(
+      503,
+      "Configure the Stripe publishable key for secure payment fields.",
+    );
+  const secret = process.env.STRIPE_SECRET_KEY?.trim();
+  if (
+    secret &&
+    ((key.startsWith("pk_test_") && /^(sk|rk)_live_/.test(secret)) ||
+      (key.startsWith("pk_live_") && /^(sk|rk)_test_/.test(secret)))
+  )
+    throw new ApiError(
+      503,
+      "Stripe public and server keys must use the same test or live environment.",
+    );
+  return key;
+}
 export function billingOrigin() {
   const raw = process.env.NEXT_PUBLIC_APP_URL;
   if (!raw)

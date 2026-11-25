@@ -69,34 +69,6 @@ for (const [interval, amount] of [
     );
   prices[interval] = price.id;
 }
-const configurations = await stripe.billingPortal.configurations.list({
-  active: true,
-  limit: 100,
-});
-const portal =
-  configurations.data.find(
-    (value) => value.metadata?.invigiloManaged === tag,
-  ) ||
-  (await stripe.billingPortal.configurations.create(
-    {
-      business_profile: {
-        headline: "Manage your Invigilo recording subscription",
-      },
-      features: {
-        invoice_history: { enabled: true },
-        payment_method_update: { enabled: true },
-        subscription_cancel: { enabled: true, mode: "at_period_end" },
-        subscription_update: {
-          enabled: true,
-          default_allowed_updates: ["price"],
-          proration_behavior: "create_prorations",
-          products: [{ product: product.id, prices: Object.values(prices) }],
-        },
-      },
-      metadata: { invigiloManaged: tag },
-    },
-    { idempotencyKey: `${tag}-portal` },
-  ));
 let config = readFileSync(".env.local", "utf8");
 function set(name, value) {
   const pattern = new RegExp(`^${name}=.*$`, "m");
@@ -106,11 +78,10 @@ function set(name, value) {
 }
 set("STRIPE_PRO_PRICE_ID", prices.month);
 set("STRIPE_PRO_ANNUAL_PRICE_ID", prices.year);
-set("STRIPE_PORTAL_CONFIGURATION_ID", portal.id);
 set("STRIPE_TAX_ENABLED", "false");
-if (!process.env.STRIPE_WEBHOOK_SECRET?.trim()) {
+{
   let executable = "stripe";
-  let args = ["listen", "--print-secret"];
+  let args = ["listen", "--latest", "--print-secret"];
   if (process.platform === "win32") {
     const launcher = execFileSync("where.exe", ["stripe"], {
       encoding: "utf8",
@@ -153,7 +124,6 @@ console.log(
     product: product.id,
     monthlyPrice: prices.month,
     annualPrice: prices.year,
-    portal: portal.id,
     localConfigurationUpdated: true,
     taxEnabled: false,
     chargesCreated: 0,
