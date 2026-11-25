@@ -58,7 +58,7 @@ Repository: https://github.com/praharaj03/invigilo (private, main branch).
 - [x] Add teacher text-AI review and code-integrity review with documented limits; retain focus/tab evidence without claiming external-app identification.
 - [x] Document new variables and exact setup steps in README.md; preserve existing local credentials.
 - [x] Run unit, build, browser/live permission and recording checks; clean only tagged test data and verify decoded teacher video playback and microphone recovery.
-- [ ] Push the verified media changes and inspect GitHub CI.
+- [x] Push the verified media changes and inspect GitHub CI: published with `882a6b2`; Verify Invigilo run `45633855549` succeeded.
 
 Implementation commit `38755ec` passed all local/live checks. The user explicitly authorized pushing all changes on 25 November 2026; publication and CI verification are tracked below.
 
@@ -88,12 +88,12 @@ Implementation commit `38755ec` passed all local/live checks. The user explicitl
 ## Publish all verified changes
 
 - [x] Review the current branch, remote history and pending files; scan pending commits and changes for configured credentials and credential-shaped secrets. Keep ignored local credentials and verification artifacts out of Git.
-- [ ] Commit and push all media, Stripe, configuration and credit-reserve changes to `origin/main`.
-- [ ] Inspect GitHub CI for the published changes and record the result in README.md.
+- [x] Commit and push all media, Stripe, configuration and credit-reserve changes to `origin/main`: implementation `882a6b2`, including earlier media commits `38755ec` and `3adb4b1`.
+- [x] Inspect GitHub CI for the published changes and record the result in README.md: Verify Invigilo run `45633855549` passed installation, README maintenance, TypeScript, unit tests and production build. The repository's automatic Vercel check also reported success; deployed runtime flows were not tested.
 
 ## Deployment prerequisite
 
-Clerk, MongoDB, and private Blob credentials are configured in ignored .env.local; the complete live flow including uploads has been verified. The private invigilo-uploads store (bom1) is linked to the Development environment of the Vercel project invigilo. The existing MongoDB database name is preserved. Native MongoDB connections require a Node.js host such as Vercel; Sites' Cloudflare Worker runtime cannot host this backend. No external deployment has been created.
+Clerk, MongoDB, and private Blob credentials are configured in ignored .env.local; the complete local live flow including uploads has been verified. The private invigilo-uploads store (bom1) is linked to the Development environment of the Vercel project invigilo. The existing MongoDB database name is preserved. Native MongoDB connections require a Node.js host such as Vercel; Sites' Cloudflare Worker runtime cannot host this backend. The authorized Git push triggered the repository's existing Vercel integration, which reported success. Deployed runtime flows and environment parity have not been verified.
 
 ## Verification evidence
 
