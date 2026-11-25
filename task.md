@@ -98,7 +98,7 @@ Implementation commit `38755ec` passed all local/live checks. The user explicitl
 - [x] Preserve customer ownership, idempotency, signed-webhook entitlements, tax readiness, free exam access and the paid API credit reserve.
 - [x] Preserve the requested final 15-character sign-up/reset minimum; restore the original form and verify Clerk's uncached policy still enforces 15 with compromised-password protection enabled.
 - [x] Document setup and limits; verify 120 unit tests, TypeScript, production build, custom checkout/management, responsive secure fields, loader states and the complete isolated exam/media/browser regression. Production dependency audit: zero vulnerabilities. Clean tagged test resources; retain documented Stripe test history only.
-- [ ] Commit and push the verified changes, then inspect GitHub CI.
+- [x] Commit and push the verified changes as `393ce92`; Verify Invigilo run `45646672118` passed README maintenance, installation, TypeScript, unit tests and production build. Vercel's automatic deployment status also reported success.
 
 ## Deployment prerequisite
 
