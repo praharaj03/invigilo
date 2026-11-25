@@ -23,16 +23,15 @@ export async function db() {
     process.env.MONGODB_DB || "invigilo",
   );
   if (process.env.MONGODB_AUTO_INDEXES !== "false") {
-    globalDb.indexes ??= Promise.all(
-      Object.entries(DATABASE_INDEXES).map(async ([name, indexes]) => {
+    globalDb.indexes ??= (async () => {
+      // Reserve at most one pool connection for cold-start index work. The
+      // configured pool can be smaller than the number of collections.
+      for (const [name, indexes] of Object.entries(DATABASE_INDEXES))
         await database.collection(name).createIndexes(indexes);
-      }),
-    )
-      .then(() => {})
-      .catch((error) => {
-        globalDb.indexes = undefined;
-        throw error;
-      });
+    })().catch((error) => {
+      globalDb.indexes = undefined;
+      throw error;
+    });
     await globalDb.indexes;
   }
   return database;

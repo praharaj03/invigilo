@@ -18,6 +18,14 @@ export const DATABASE_INDEXES: Record<string, IndexDescription[]> = {
   ],
   files: [{ key: { id: 1 }, unique: true }],
   subscriptions: [{ key: { userId: 1 }, unique: true }],
+  billingAccounts: [
+    { key: { userId: 1 }, unique: true },
+    { key: { customerId: 1 }, unique: true },
+  ],
+  billingAlerts: [
+    { key: { eventId: 1 }, unique: true },
+    { key: { userId: 1, created: -1, eventId: -1 } },
+  ],
   recordings: [
     { key: { id: 1 }, unique: true },
     { key: { attemptId: 1, sequence: 1 }, unique: true },
@@ -26,4 +34,5 @@ export const DATABASE_INDEXES: Record<string, IndexDescription[]> = {
     { key: { attemptId: 1, questionId: 1, contentHash: 1 }, unique: true },
   ],
   answerReviewUsage: [{ key: { teacherId: 1, day: 1 }, unique: true }],
+  providerCreditWallets: [{ key: { id: 1 }, unique: true }],
 };

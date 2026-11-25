@@ -6344,3 +6344,35 @@ code {
     padding: 14px;
   }
 }
+.billing-plans {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+  margin-bottom: 24px;
+}
+.billing-plans .panel {
+  padding: 28px;
+}
+.billing-price {
+  font-size: 30px;
+  font-weight: 700;
+  margin: 16px 0;
+}
+.billing-price small {
+  font-size: 14px;
+  font-weight: 400;
+}
+.billing-interval {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 20px 0;
+}
+.billing-invoices {
+  padding: 24px;
+}
+@media (max-width: 700px) {
+  .billing-plans {
+    grid-template-columns: 1fr;
+  }
+}

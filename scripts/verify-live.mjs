@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import { createServer } from "node:net";
 import { randomUUID } from "node:crypto";
 import { MongoClient } from "mongodb";
+import { DATABASE_INDEXES } from "../src/lib/database-indexes.ts";
 nextEnv.loadEnvConfig(process.cwd());
 if (!process.env.CLERK_SECRET_KEY?.startsWith("sk_test_"))
   throw new Error("Live verification requires a Clerk development instance.");
@@ -26,16 +27,29 @@ const port = await new Promise((resolve, reject) => {
 // Atlas tiers can impose a 38-byte name limit; keep this at 31 ASCII bytes.
 const database = `invigilo_verify_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
 const base = `http://localhost:${port}`;
+const indexClient = new MongoClient(process.env.MONGODB_URI, {
+  serverSelectionTimeoutMS: 8000,
+});
+try {
+  await indexClient.connect();
+  for (const [name, indexes] of Object.entries(DATABASE_INDEXES))
+    await indexClient.db(database).collection(name).createIndexes(indexes);
+} finally {
+  await indexClient.close();
+}
 const env = {
   ...process.env,
   MONGODB_DB: database,
   TEST_BASE_URL: base,
   TEST_ISOLATED_RUN: "true",
   NEXT_TEST_DIST: dist,
+  MONGODB_AUTO_INDEXES: "false",
   // Paid services are deliberately disabled in disposable verification runs.
   STRIPE_SECRET_KEY: "",
   STRIPE_WEBHOOK_SECRET: "",
   STRIPE_PRO_PRICE_ID: "price_invigilo_verification",
+  STRIPE_PRO_ANNUAL_PRICE_ID: "",
+  STRIPE_TAX_ENABLED: "false",
   COPYLEAKS_EMAIL: "",
   COPYLEAKS_API_KEY: "",
 };

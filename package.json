@@ -7,6 +7,9 @@
     "postinstall": "node scripts/sync-media-assets.mjs",
     "prebuild": "node scripts/sync-media-assets.mjs",
     "media:assets": "node scripts/sync-media-assets.mjs",
+    "stripe:setup": "node scripts/setup-stripe.mjs",
+    "stripe:listen": "node scripts/stripe-listen.mjs",
+    "stripe:verify": "node scripts/verify-stripe.mjs",
     "dev": "next dev --hostname 0.0.0.0",
     "build": "next build",
     "start": "next start --hostname 0.0.0.0",
@@ -15,6 +18,8 @@
     "test:e2e": "node scripts/verify-live.mjs",
     "test:ui": "node scripts/browser-check.mjs",
     "check:services": "node scripts/check-services.mjs",
+    "check:credits": "node scripts/check-credits.mjs",
+    "test:credits:live": "node scripts/verify-credit-reserve.mjs",
     "db:indexes": "node scripts/ensure-indexes.mjs",
     "docs:check": "node scripts/check-readme.mjs",
     "format": "prettier --write src tests scripts *.ts *.json README.md task.md"

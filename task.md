@@ -60,7 +60,36 @@ Repository: https://github.com/praharaj03/invigilo (private, main branch).
 - [x] Run unit, build, browser/live permission and recording checks; clean only tagged test data and verify decoded teacher video playback and microphone recovery.
 - [ ] Push the verified media changes and inspect GitHub CI.
 
-Implementation commit `38755ec` passed all local/live checks. Automatic approval review rejected the direct `main` push because explicit publication authorization is required in the current conversation. No changes were pushed; GitHub CI remains pending.
+Implementation commit `38755ec` passed all local/live checks. The user explicitly authorized pushing all changes on 25 November 2026; publication and CI verification are tracked below.
+
+## Stripe test-mode setup and integration
+
+- [x] Install Stripe CLI 1.55.14 and run `stripe agent setup`; its Codex plugin path was incompatible with installed Codex 0.98.0, so install four official Stripe skills through the supported manual installer.
+- [x] Call the actual `stripe_implementation_planner` MCP tool and obtain accepted guide `iguide_61VnIW16mVhZcE2ZM41IHjFjGJ5x4`, refined to the user's final scope: only teachers pay for saved video recording; students and core exam features stay free. Connect payouts are unnecessary.
+- [x] Configure the supplied test credentials only in ignored local configuration; create the delegated $19/month and $190/year test catalog and portal while preserving existing service credentials.
+- [x] Implement and verify teacher-only video recording subscriptions, invoice history, canonical webhook reconciliation, reusable Checkout and Tax readiness; document setup, account requirements and limits in README.md.
+- [x] Verify 83 units, TypeScript, production build, README/format/whitespace checks, zero production dependency vulnerabilities, real signed Stripe test billing and the complete sequential exam/media workflow. Clean tagged test resources and preserve normal data.
+
+## Copyleaks and media environment setup
+
+- [x] Set explicit AI-review, recording-quota and MediaPipe asset defaults while preserving all existing credentials.
+- [x] Verify local WASM assets, HTTP 200/CORS for both model URLs, configuration validation, 83 unit tests, TypeScript, production build and README maintenance.
+- [x] Document Copyleaks API-account email/key setup and the remaining credential-dependent verification.
+- [x] Save the supplied Copyleaks API-account email/key only in ignored local configuration; verify HTTP 200 authentication and an AI Text Detection wallet balance of 5 credits without logging secrets or submitting scans.
+- [x] Explain that the URL/plagiarism tutorial rejects private/internal webhook addresses; the current synchronous AI text integration requires no callback endpoint.
+
+## Paid API credit reserve
+
+- [x] Enforce a minimum reserve of 1 credit before paid Copyleaks text scans, accounting for answer size and concurrent app instances.
+- [x] Keep cached reviews, local code comparisons, subscriptions and core exam access unaffected; pause paid review on unknown balances or unresolved requests.
+- [x] Configure the reserve locally, document provider coverage and limits, and verify live credit availability without spending credits.
+- [x] Run reserve/concurrency unit tests, TypeScript, production build and isolated live review/exam checks with mocked provider calls.
+
+## Publish all verified changes
+
+- [x] Review the current branch, remote history and pending files; scan pending commits and changes for configured credentials and credential-shaped secrets. Keep ignored local credentials and verification artifacts out of Git.
+- [ ] Commit and push all media, Stripe, configuration and credit-reserve changes to `origin/main`.
+- [ ] Inspect GitHub CI for the published changes and record the result in README.md.
 
 ## Deployment prerequisite
 
@@ -68,8 +97,10 @@ Clerk, MongoDB, and private Blob credentials are configured in ignored .env.loca
 
 ## Verification evidence
 
+- Credit reserve: 104 unit tests, 17 isolated real-MongoDB reserve/review checks with simulated provider HTTP, TypeScript, production build, README/format/whitespace checks and the complete production exam/media/desktop/mobile workflow passed. The first browser run had an initial MongoDB selection timeout; its cleanup succeeded and the full retry passed with unchanged timeout settings. Temporary databases, tagged accounts and uploads were removed. The application's unique wallet index was installed additively without adding records. Copyleaks still reported 5 credits after checks; no paid scans or real reconciliation were run. Guard coverage is limited to this app's Copyleaks AI wallet; other services' bills and external spending are outside this cap.
+- Stripe update: 83 unit tests, TypeScript, production build, README/format/whitespace checks, zero dependency vulnerabilities, real signed webhook/test payment/cancellation/refund workflow and the full sequential exam/media regression passed. No real charges; Tax remains unconfigured/off. Final inventory preserved one existing profile/Clerk user, with no reserved test users or app exam/attempt/upload/recording/subscription/review records and zero Blob objects. Stripe retains finalized test transaction history; no active test subscriptions/customers remain from these runs. Live-mode charging, Tax collection, real fraud/dispute events and test-clock renewals remain untested.
 - Media update: TypeScript, 51 unit tests, production build, README/format/whitespace checks, zero production dependency vulnerabilities and two complete isolated live runs passed. Final run verified actual decoded teacher playback and microphone recovery after an injected setup failure.
-- Media cleanup inventory: one existing app profile/Clerk user preserved, zero reserved test users, no exams/attempts/files/recordings/subscriptions/reviews/usage records, and zero Blob objects. New provider/media variables remain empty; real Stripe/Copyleaks lifecycle and physical camera/phone accuracy remain untested.
+- Earlier media cleanup inventory: one existing app profile/Clerk user preserved, zero reserved test users, no exams/attempts/files/recordings/subscriptions/reviews/usage records, and zero Blob objects. Stripe was unconfigured then and is now test-configured; Copyleaks and physical camera/phone accuracy remain untested.
 - TypeScript: passed.
 - Unit tests: 36 passed across grading, server timing, answer validation/redaction, browser demo summaries, Clerk error handling, cursor boundaries/timestamp ties, literal search, and CSV encoding.
 - Production dependency audit: zero vulnerabilities.

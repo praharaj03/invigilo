@@ -18,6 +18,8 @@ describe("Pro recording entitlement", () => {
   };
   it("requires an active, current, matching Stripe subscription", () => {
     expect(hasPro(sub, "price_pro", 1000)).toBe(true);
+    expect(hasPro(sub, ["price_monthly", "price_pro"], 1000)).toBe(true);
+    expect(hasPro({ ...sub, riskHold: true }, ["price_pro"], 1000)).toBe(false);
     for (const status of [
       "trialing",
       "past_due",

@@ -1,65 +1,213 @@
 import "server-only";
+import { randomUUID, createHash } from "node:crypto";
 import type { NextRequest } from "next/server";
+import { z } from "zod";
 import { profile } from "@/lib/auth";
-import { hasPro, type SubscriptionRecord } from "@/lib/billing";
+import { hasPro, type BillingPlan, type BillingInvoice } from "@/lib/billing";
 import { db } from "@/lib/db";
 import { ApiError } from "@/lib/api-error";
-import { json } from "../http";
-import { stripeClient, billingOrigin } from "../stripe";
+import { readPage } from "@/lib/pagination";
+import { body, json } from "../http";
+import { stripeClient, billingOrigin, proPriceIds } from "../stripe";
 import { subscriptionFor } from "../subscriptions";
+import {
+  billingAccountFor,
+  ensureBillingAccount,
+  withBillingLock,
+  type BillingAccount,
+} from "../billing-account";
+import {
+  recordingPrices,
+  priceSummary,
+  taxReadiness,
+} from "../billing-catalog";
+import { reconcileTeacherBilling, stripeId } from "../billing-sync";
+
 export async function handleBilling(req: NextRequest, p: string[]) {
   const user = await profile("teacher");
   const subscription = await subscriptionFor(user.id);
-  if (p.length === 1 && req.method === "GET")
-    return json({
-      pro: hasPro(subscription, process.env.STRIPE_PRO_PRICE_ID?.trim()),
+  const account = await billingAccountFor(user.id);
+  const configured = !!(
+    process.env.STRIPE_SECRET_KEY?.trim() &&
+    proPriceIds().length &&
+    process.env.STRIPE_WEBHOOK_SECRET?.trim()
+  );
+  if (p.length === 1 && req.method === "GET") {
+    const prices = configured ? await recordingPrices() : [];
+    const plan: BillingPlan = {
+      pro: hasPro(subscription, proPriceIds()),
       status: subscription?.status || "free",
       currentPeriodEnd: subscription?.currentPeriodEnd,
-      configured: !!(
-        process.env.STRIPE_SECRET_KEY?.trim() &&
-        process.env.STRIPE_PRO_PRICE_ID?.trim() &&
-        process.env.STRIPE_WEBHOOK_SECRET?.trim()
-      ),
+      configured,
+      canManage: !!account?.customerId,
+      prices: priceSummary(prices),
+      tax: await taxReadiness(prices),
+      riskHold: subscription?.riskHold,
+    };
+    return json(plan);
+  }
+  if (p.length === 2 && p[1] === "invoices" && req.method === "GET") {
+    const { limit } = readPage(
+      new URLSearchParams({
+        limit: req.nextUrl.searchParams.get("limit") ?? "10",
+      }),
+    );
+    const after = req.nextUrl.searchParams.get("after");
+    if (after !== null && !/^in_[A-Za-z0-9]{1,100}$/.test(after))
+      throw new ApiError(400, "Invalid invoice position.");
+    if (!account) return json({ items: [], nextAfter: null });
+    const stripe = stripeClient();
+    if (after) {
+      const previous = await stripe.invoices.retrieve(after).catch(() => null);
+      if (!previous || stripeId(previous.customer) !== account.customerId)
+        throw new ApiError(400, "Invalid invoice position.");
+    }
+    const page = await stripe.invoices.list({
+      customer: account.customerId,
+      limit,
+      ...(after ? { starting_after: after } : {}),
     });
+    const items: BillingInvoice[] = page.data.map((invoice) => ({
+      id: invoice.id,
+      number: invoice.number,
+      status: invoice.status,
+      amountPaid: invoice.amount_paid,
+      amountDue: invoice.amount_due,
+      currency: invoice.currency,
+      created: invoice.created,
+      hostedUrl: invoice.hosted_invoice_url || null,
+      downloadUrl: invoice.invoice_pdf || null,
+    }));
+    return json({
+      items,
+      nextAfter: page.has_more ? items.at(-1)?.id || null : null,
+    });
+  }
   if (req.method !== "POST" || p.length !== 2) return;
   const stripe = stripeClient();
   const origin = billingOrigin();
+  if (p[1] === "refresh") {
+    try {
+      await reconcileTeacherBilling(user.id);
+      return json({ refreshed: true });
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409)
+        return json({ refreshed: false, pending: true }, 202);
+      throw error;
+    }
+  }
   if (p[1] === "checkout") {
-    if (
-      !process.env.STRIPE_PRO_PRICE_ID?.trim() ||
-      !process.env.STRIPE_WEBHOOK_SECRET?.trim()
-    )
+    if (!configured)
       throw new ApiError(
         503,
-        "Configure the Stripe Pro price and webhook before checkout.",
+        "Configure the recording prices and signed webhook before checkout.",
       );
-    if (hasPro(subscription, process.env.STRIPE_PRO_PRICE_ID.trim()))
+    const { interval } = z
+      .object({ interval: z.enum(["month", "year"]).default("month") })
+      .parse(req.body ? await body(req) : {});
+    if (hasPro(subscription, proPriceIds()))
       throw new ApiError(
         409,
-        "Your Pro plan is already active. Use Manage subscription.",
+        "Your recording plan is already active. Use Manage subscription.",
       );
-    const session = await stripe.checkout.sessions.create({
-      mode: "subscription",
-      client_reference_id: user.id,
-      ...(subscription?.customerId
-        ? { customer: subscription.customerId }
-        : { customer_email: user.email }),
-      line_items: [
-        { price: process.env.STRIPE_PRO_PRICE_ID.trim(), quantity: 1 },
-      ],
-      subscription_data: { metadata: { invigiloUserId: user.id } },
-      metadata: { invigiloUserId: user.id },
-      success_url: `${origin}/workspace/billing?checkout=complete`,
-      cancel_url: `${origin}/workspace/billing?checkout=cancelled`,
+    const prices = await recordingPrices();
+    const price = prices.find(
+      (price) => price.recurring?.interval === interval,
+    );
+    if (!price)
+      throw new ApiError(503, "This billing interval is not configured.");
+    const tax = await taxReadiness(prices);
+    if (tax.enabled && !tax.ready) throw new ApiError(503, tax.message);
+    await ensureBillingAccount(user);
+    return withBillingLock(user.id, async (account) => {
+      const subscriptions = await stripe.subscriptions.list({
+        customer: account.customerId,
+        status: "all",
+        limit: 100,
+      });
+      if (
+        subscriptions.has_more ||
+        subscriptions.data.some((sub) =>
+          [
+            "active",
+            "trialing",
+            "past_due",
+            "unpaid",
+            "paused",
+            "incomplete",
+          ].includes(sub.status),
+        )
+      )
+        throw new ApiError(
+          409,
+          "A subscription already exists. Refresh your plan or use Manage subscription to avoid duplicate billing.",
+        );
+      let pending = account.pending;
+      if (pending?.sessionId) {
+        const previous = await stripe.checkout.sessions.retrieve(
+          pending.sessionId,
+        );
+        if (
+          previous.status === "open" &&
+          pending.interval === interval &&
+          previous.url
+        )
+          return json({ url: previous.url });
+        if (previous.status === "open")
+          await stripe.checkout.sessions.expire(previous.id);
+        pending = undefined;
+      }
+      if (!pending || pending.interval !== interval)
+        pending = { key: randomUUID(), interval };
+      const collection = (await db()).collection<BillingAccount>(
+        "billingAccounts",
+      );
+      await collection.updateOne(
+        { userId: user.id, lockToken: account.lockToken },
+        { $set: { pending } },
+      );
+      const suffix = [
+        ...createHash("sha256").update(pending.key).digest().subarray(0, 8),
+      ]
+        .map((value) => String.fromCharCode(97 + (value % 26)))
+        .join("");
+      const session = await stripe.checkout.sessions.create(
+        {
+          mode: "subscription",
+          customer: account.customerId,
+          client_reference_id: user.id,
+          line_items: [{ price: price.id, quantity: 1 }],
+          integration_identifier: "invigilo_recording_" + suffix,
+          subscription_data: { metadata: { invigiloUserId: user.id } },
+          metadata: { invigiloUserId: user.id },
+          ...(tax.enabled
+            ? {
+                automatic_tax: { enabled: true },
+                tax_id_collection: { enabled: true },
+                customer_update: { address: "auto" as const },
+                billing_address_collection: "required" as const,
+              }
+            : {}),
+          success_url: origin + "/workspace/billing?checkout=complete",
+          cancel_url: origin + "/workspace/billing?checkout=cancelled",
+        },
+        { idempotencyKey: "invigilo-checkout-" + pending.key },
+      );
+      await collection.updateOne(
+        { userId: user.id, lockToken: account.lockToken },
+        { $set: { pending: { ...pending, sessionId: session.id } } },
+      );
+      return json({ url: session.url });
     });
-    return json({ url: session.url });
   }
   if (p[1] === "portal") {
-    if (!subscription?.customerId)
+    if (!account?.customerId)
       throw new ApiError(409, "No Stripe billing account exists yet.");
     const session = await stripe.billingPortal.sessions.create({
-      customer: subscription.customerId,
-      return_url: `${origin}/workspace/billing`,
+      customer: account.customerId,
+      configuration:
+        process.env.STRIPE_PORTAL_CONFIGURATION_ID?.trim() || undefined,
+      return_url: origin + "/workspace/billing",
     });
     return json({ url: session.url });
   }

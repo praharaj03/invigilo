@@ -1,6 +1,14 @@
 import "server-only";
 import Stripe from "stripe";
 import { ApiError } from "@/lib/api-error";
+export function proPriceIds() {
+  return [
+    process.env.STRIPE_PRO_PRICE_ID,
+    process.env.STRIPE_PRO_ANNUAL_PRICE_ID,
+  ]
+    .map((value) => value?.trim())
+    .filter((value): value is string => !!value);
+}
 export function stripeClient() {
   if (!process.env.STRIPE_SECRET_KEY?.trim())
     throw new ApiError(

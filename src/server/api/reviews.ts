@@ -122,40 +122,42 @@ export async function handleReviews(req: NextRequest, p: string[]) {
     throw error;
   }
   try {
-    const limit = Number(process.env.AI_REVIEW_DAILY_LIMIT?.trim() || "25");
-    if (!Number.isInteger(limit) || limit < 1 || limit > 10000)
-      throw new ApiError(503, "Invalid AI review allowance configuration.");
-    const usage = database.collection<{
-      teacherId: string;
-      day: string;
-      count: number;
-    }>("answerReviewUsage");
-    const key = {
-      teacherId: user.id,
-      day: new Date().toISOString().slice(0, 10),
+    const reserveDailyAttempt = async () => {
+      const limit = Number(process.env.AI_REVIEW_DAILY_LIMIT?.trim() || "25");
+      if (!Number.isInteger(limit) || limit < 1 || limit > 10000)
+        throw new ApiError(503, "Invalid AI review allowance configuration.");
+      const usage = database.collection<{
+        teacherId: string;
+        day: string;
+        count: number;
+      }>("answerReviewUsage");
+      const key = {
+        teacherId: user.id,
+        day: new Date().toISOString().slice(0, 10),
+      };
+      try {
+        await usage.updateOne(
+          key,
+          { $setOnInsert: { ...key, count: 0 } },
+          { upsert: true },
+        );
+      } catch (error) {
+        if ((error as { code?: number }).code !== 11000) throw error;
+      }
+      const reserved = await usage.updateOne(
+        { ...key, count: { $lt: limit } },
+        { $inc: { count: 1 } },
+      );
+      if (!reserved.matchedCount)
+        throw new ApiError(
+          429,
+          "Your daily AI text-review allowance is used. Cached results and code similarity remain available.",
+        );
     };
-    try {
-      await usage.updateOne(
-        key,
-        { $setOnInsert: { ...key, count: 0 } },
-        { upsert: true },
-      );
-    } catch (error) {
-      if ((error as { code?: number }).code !== 11000) throw error;
-    }
-    const reserved = await usage.updateOne(
-      { ...key, count: { $lt: limit } },
-      { $inc: { count: 1 } },
-    );
-    if (!reserved.matchedCount)
-      throw new ApiError(
-        429,
-        "Your daily AI text-review allowance is used. Cached results and code similarity remain available.",
-      );
     const result: AnswerReview = {
       kind: "text-ai",
       at: new Date().toISOString(),
-      ...(await reviewWrittenAnswer(answer)),
+      ...(await reviewWrittenAnswer(answer, reserveDailyAttempt)),
       notice:
         "This is the provider's AI signal, not a misconduct verdict. It can be incorrect. Compare the student's work, sources and explanation before deciding; grades are unchanged.",
     };
