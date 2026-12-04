@@ -5,7 +5,7 @@
 - [x] Require working camera and microphone checks for monitored exams, with recording only under the teacher's saved-recording policy.
 - [x] Add actual fullscreen readiness, single-display checks and an explicit background-app checklist before starting the timer.
 - [x] Verify permission failures, display changes, unsupported browsers and the existing live exam/recording flow; document behavior and limits in README.md. Passed 125 units, TypeScript, production build, the isolated production exam/media/UI workflow, README maintenance, formatting and whitespace checks. Tagged accounts, records, uploads and the temporary database were removed.
-- [ ] Commit and push the verified pre-exam checks to `origin/main`; inspect GitHub CI and record its result.
+- [x] Commit and push the verified pre-exam checks to `origin/main` as `2b2b3ac`; Verify Invigilo run `47307305187` passed README maintenance, installation, TypeScript, 125 unit tests and production build. Vercel's automatic deployment check also reported success; deployed runtime behavior was not tested.
 
 ## Original implementation
 
