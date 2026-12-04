@@ -7,6 +7,10 @@ import { MongoClient } from "mongodb";
 import { mkdir } from "node:fs/promises";
 import { del } from "@vercel/blob";
 import { runMediaChecks } from "./media-flow-check.mjs";
+import {
+  completeExamEnvironment,
+  checkReadinessFailures,
+} from "./exam-readiness-check.mjs";
 nextEnv.loadEnvConfig(process.cwd());
 if (
   process.env.TEST_ISOLATED_RUN !== "true" ||
@@ -215,11 +219,17 @@ try {
     expect((await student.page.request.get(base + imageUrl)).status()).toBe(
       404,
     );
+  await checkReadinessFailures(student.page, exam.code, base);
+  expect(
+    await database
+      .collection("attempts")
+      .countDocuments({ studentId: testUsers[1] }),
+  ).toBe(0);
   await student.page.goto(`${base}/join/${exam.code}`, {
     waitUntil: "domcontentloaded",
   });
   await student.page.getByLabel("Student ID").fill("E2E-001");
-  await student.page.getByRole("checkbox").check();
+  await completeExamEnvironment(student.page);
   const startResponse = student.page.waitForResponse(
     (response) =>
       response.url().endsWith(`/api/join/${exam.code}/start`) &&
@@ -428,7 +438,7 @@ try {
     await student.page.goto(`${base}/join/${exam.code}`, {
       waitUntil: "domcontentloaded",
     });
-    await student.page.getByRole("checkbox").check();
+    await completeExamEnvironment(student.page);
     await student.page.getByRole("button", { name: "Begin exam" }).click();
     await student.page.waitForURL(/\/exam\//, {
       waitUntil: "domcontentloaded",

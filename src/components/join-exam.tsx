@@ -9,7 +9,6 @@ import {
   Clock3,
   Globe2,
   LockKeyhole,
-  Maximize2,
   ShieldCheck,
   Wifi,
 } from "lucide-react";
@@ -19,6 +18,11 @@ import { useApp } from "./providers";
 import { Shell } from "./shell";
 import { Badge, Spinner } from "./ui";
 import { DeviceChecks } from "./device-checks";
+import {
+  ExamEnvironmentChecks,
+  useExamEnvironment,
+} from "./exam-environment-checks";
+import { readyForExam, type ExamReadiness } from "@/lib/exam-readiness";
 type Overview = Omit<Exam, "questions"> & {
   questionCount: number;
   totalPoints: number;
@@ -32,15 +36,22 @@ export function JoinExam({ code }: { code: string }) {
   const [consent, setConsent] = useState(false);
   const [starting, setStarting] = useState(false);
   const [online, setOnline] = useState(true);
-  const [fullscreen, setFullscreen] = useState(false);
   const [mediaReady, setMediaReady] = useState(false);
+  const environment = useExamEnvironment();
+  const readiness: ExamReadiness = {
+    online,
+    visible: environment.visible,
+    backgroundCleared: environment.backgroundCleared,
+    display: environment.display,
+    singleDisplayConfirmed: environment.singleDisplayConfirmed,
+    fullscreenRequired: !!exam?.security.fullscreen,
+    fullscreen: environment.fullscreen,
+    mediaRequired: !!exam?.monitoring?.camera,
+    mediaReady,
+  };
   const router = useRouter();
   useEffect(() => {
     setOnline(navigator.onLine);
-    setFullscreen(
-      !!document.documentElement.requestFullscreen &&
-        document.fullscreenEnabled,
-    );
     const on = () => setOnline(navigator.onLine);
     window.addEventListener("online", on);
     window.addEventListener("offline", on);
@@ -58,11 +69,21 @@ export function JoinExam({ code }: { code: string }) {
   }, [code, user]);
   async function start(e: React.FormEvent) {
     e.preventDefault();
-    if (!exam || !online) return;
+    if (!exam || starting || !consent) return;
+    if (
+      !readyForExam({
+        ...readiness,
+        online: navigator.onLine,
+        visible: !document.hidden,
+        display: environment.validateDisplay(),
+        fullscreen: !!document.fullscreenElement,
+      })
+    ) {
+      toast("Complete the device and exam-space checks before starting.", true);
+      return;
+    }
     setStarting(true);
     try {
-      if (exam.security.fullscreen && !document.fullscreenElement)
-        await document.documentElement.requestFullscreen();
       const result = await api<{ attempt: Attempt }>(
         `/api/join/${code}/start`,
         "POST",
@@ -216,15 +237,6 @@ export function JoinExam({ code }: { code: string }) {
                   <span>Signed in</span>
                   <Check size={18} />
                 </div>
-                {exam.security.fullscreen && (
-                  <div className="readiness-check">
-                    <Maximize2 size={18} />
-                    <span>Fullscreen support</span>
-                    <Badge tone={fullscreen ? "green" : "orange"}>
-                      {fullscreen ? "Ready" : "Unavailable"}
-                    </Badge>
-                  </div>
-                )}
                 <div className="signed-in-as">
                   <b>{user?.name}</b>
                   <span>{user?.email}</span>
@@ -255,13 +267,20 @@ export function JoinExam({ code }: { code: string }) {
                     </div>
                     <DeviceChecks
                       recordingRequired={exam.monitoring.recording}
-                      audioRequired={
-                        exam.monitoring.recording && exam.monitoring.recordAudio
-                      }
+                      audioRequired
                       onReady={setMediaReady}
                     />
+                    <p className="field-help">
+                      Camera and microphone must pass before you begin. The
+                      microphone test is local and stops after checking.
+                      Recording follows only the teacher policy above.
+                    </p>
                   </>
                 )}
+                <ExamEnvironmentChecks
+                  environment={environment}
+                  fullscreenRequired={exam.security.fullscreen}
+                />
                 <label className="checkbox-label consent">
                   {exam.monitoring?.answerReview && (
                     <span className="field-help">
@@ -287,12 +306,10 @@ export function JoinExam({ code }: { code: string }) {
                   className="button primary full large"
                   disabled={
                     !consent ||
-                    !online ||
                     !!scheduled ||
                     !!closed ||
                     starting ||
-                    (!!exam.monitoring?.camera && !mediaReady) ||
-                    (exam.security.fullscreen && !fullscreen)
+                    !readyForExam(readiness)
                   }
                 >
                   {starting ? "Preparing your exam…" : "Begin exam"}
@@ -301,13 +318,6 @@ export function JoinExam({ code }: { code: string }) {
                   <LockKeyhole size={13} /> The timer starts as soon as you
                   begin.
                 </small>
-                {exam.security.fullscreen && !fullscreen && (
-                  <div className="callout warning">
-                    This browser does not support required fullscreen. Use a
-                    supported desktop or Android browser, or ask your teacher to
-                    change this requirement.
-                  </div>
-                )}
               </form>
             </div>
           </>

@@ -28,10 +28,10 @@ const guides = [
           local; they do not create a recording. Use HTTPS on mobile devices.
         </p>
         <p>
-          Before a camera-required exam, allow camera access and complete the
-          displayed checks. If the teacher also records audio, test the
-          microphone. Read the exact camera/recording policy before agreeing to
-          start.
+          Before a camera-required exam, test both the camera and microphone.
+          Speak during the microphone check so it detects sound. The check does
+          not record audio; only the teacher's recording policy controls what is
+          saved during the exam. Read that policy before agreeing to start.
         </p>
       </>
     ),
@@ -250,12 +250,16 @@ const guides = [
           </li>
           <li>
             Check the duration, window, instructions, and rules. Use a stable
-            connection. If fullscreen is required, check that your browser
-            supports it.
+            connection. Complete camera and microphone checks when required,
+            then check displays. Disconnect extra displays. If automatic
+            detection is unavailable, explicitly confirm you have one display.
+            Enter fullscreen when required.
           </li>
           <li>
-            Fill in the requested student details, agree to focus monitoring,
-            and choose <b>Begin exam</b>. The timer starts immediately.
+            Close other tabs, apps and screen-sharing tools, pause downloads and
+            enable Do Not Disturb. Confirm this checklist, fill in the requested
+            details, agree to the rules, and choose <b>Begin exam</b>. The timer
+            starts when the exam begins, after the checks.
           </li>
           <li>
             Move between questions using Next, Previous, or the numbered
@@ -378,6 +382,14 @@ const guides = [
           teacher can disable the requirement before the exam opens. Mobile app
           switches and screen locks can trigger focus violations and connection
           termination.
+        </p>
+        <p>
+          Display checks can detect extra extended displays in supported
+          browsers after permission. Mirrored displays may not be detected.
+          Other browsers require manual single-display confirmation. A website
+          cannot close or inspect your other apps, so you must close background
+          activity yourself. Leaving the readiness page resets that
+          confirmation.
         </p>
         <p>
           Camera preview stays on the student device. When the teacher enables

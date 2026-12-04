@@ -28,8 +28,28 @@ export function DeviceChecks({
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     alive.current = true;
+    let mounted = true;
+    let micPermission: PermissionStatus | undefined;
+    const permissionChanged = () => {
+      if (micPermission?.state !== "granted" && alive.current) {
+        setMicOk(false);
+        setMic(
+          "Microphone permission changed — check it again before starting.",
+        );
+      }
+    };
+    void navigator.permissions
+      ?.query({ name: "microphone" as PermissionName })
+      .then((status) => {
+        if (!mounted) return;
+        micPermission = status;
+        status.addEventListener("change", permissionChanged);
+      })
+      .catch(() => {});
     return () => {
+      mounted = false;
       alive.current = false;
+      micPermission?.removeEventListener("change", permissionChanged);
       stream.current?.getTracks().forEach((t) => t.stop());
       microphone.current?.getTracks().forEach((t) => t.stop());
       if (audio.current?.state !== "closed")
@@ -38,11 +58,12 @@ export function DeviceChecks({
   }, []);
   useEffect(() => {
     onReady?.(
-      cameraOk &&
+      !busy &&
+        cameraOk &&
         (!audioRequired || micOk) &&
         (!recordingRequired || !!recordingMime()),
     );
-  }, [cameraOk, micOk, recordingRequired, audioRequired, onReady]);
+  }, [busy, cameraOk, micOk, recordingRequired, audioRequired, onReady]);
   async function checkCamera() {
     let media: MediaStream | undefined;
     setCameraOk(false);
@@ -104,8 +125,13 @@ export function DeviceChecks({
       let max = 0;
       const end = performance.now() + 3000;
       setMic("Listening locally — speak normally…");
-      setMicOk(true);
       while (alive.current && performance.now() < end) {
+        if (
+          media.getAudioTracks().every((track) => track.readyState !== "live")
+        )
+          throw new Error(
+            "Microphone disconnected — check it again before starting.",
+          );
         analyser.getByteTimeDomainData(samples);
         const rms = Math.sqrt(
           samples.reduce((sum, x) => sum + ((x - 128) / 128) ** 2, 0) /
@@ -115,12 +141,14 @@ export function DeviceChecks({
         setLevel(Math.min(100, rms * 600));
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
-      if (alive.current)
+      if (alive.current) {
+        setMicOk(max > 0.008);
         setMic(
           max > 0.008
             ? "Microphone ready — sound detected"
             : "Microphone allowed — no sound detected; check your input",
         );
+      }
     } catch (error) {
       if (alive.current) {
         setMicOk(false);
@@ -139,7 +167,11 @@ export function DeviceChecks({
     checking.current = true;
     setBusy(true);
     try {
-      await Promise.all(actions.map((action) => action()));
+      // Avoid competing device prompts and camera interruption on mobile.
+      for (const action of actions) {
+        if (!alive.current) break;
+        await action();
+      }
     } finally {
       checking.current = false;
       if (alive.current) setBusy(false);
@@ -283,7 +315,7 @@ export function DeviceChecks({
           disabled={busy}
           onClick={() => {
             checkBrowser();
-            void runChecks([checkCamera, checkMic, checkNetwork]);
+            void runChecks([checkMic, checkCamera, checkNetwork]);
           }}
         >
           {busy ? "Checking…" : "Run all checks"}
@@ -305,8 +337,10 @@ export function DeviceChecks({
       <p className="field-help">
         Allow permissions only on a device you trust. Network numbers estimate
         the connection to Invigilo, not your full internet upload capacity. A
-        camera-required exam needs a working camera; saved recording also needs
-        supported video recording.
+        monitored exam needs a working camera and microphone input. The
+        microphone test stops after checking; audio is saved only if your
+        teacher enables it. Saved recording also needs supported video
+        recording.
       </p>
     </section>
   );

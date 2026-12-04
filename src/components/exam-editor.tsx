@@ -882,7 +882,7 @@ export function ExamEditor({ id }: { id?: string }) {
                         [
                           "camera",
                           "Camera monitoring",
-                          "Show a local preview. A working camera is required when enabled.",
+                          "Show a local preview. Students must pass camera and microphone checks before starting; audio is saved only if enabled below.",
                         ],
                         [
                           "faceDetection",

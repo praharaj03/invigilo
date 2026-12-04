@@ -34,7 +34,7 @@ export function newExam(
       answerReview: false,
     },
     security: {
-      fullscreen: false,
+      fullscreen: true,
       strictFocus: true,
       blockClipboard: true,
       maxViolations: 3,

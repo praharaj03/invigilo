@@ -1,4 +1,5 @@
 import { expect } from "@playwright/test";
+import { completeExamEnvironment } from "./exam-readiness-check.mjs";
 
 export async function runMediaChecks({
   teacher,
@@ -215,9 +216,73 @@ export async function runMediaChecks({
     await student.page.goto(`${base}/join/${value.code}`, {
       waitUntil: "domcontentloaded",
     });
+    const begin = student.page.getByRole("button", {
+      name: "Begin exam",
+      exact: true,
+    });
+    if (!allChecks) {
+      await student.page
+        .getByRole("button", { name: "Check camera", exact: true })
+        .click();
+      await expect(
+        student.page.getByText("Camera ready — local preview only", {
+          exact: true,
+        }),
+      ).toBeVisible();
+      await completeExamEnvironment(student.page);
+      await expect(begin).toBeDisabled();
+      await student.page.evaluate(() => {
+        window.__realMedia = navigator.mediaDevices.getUserMedia.bind(
+          navigator.mediaDevices,
+        );
+        navigator.mediaDevices.getUserMedia = async (constraints) => {
+          if (constraints.audio)
+            throw new DOMException(
+              "Microphone denied for readiness verification",
+              "NotAllowedError",
+            );
+          return window.__realMedia(constraints);
+        };
+      });
+      await student.page
+        .getByRole("button", { name: "Check microphone", exact: true })
+        .click();
+      await expect(
+        student.page.getByText("Microphone denied for readiness verification", {
+          exact: true,
+        }),
+      ).toBeVisible();
+      await expect(begin).toBeDisabled();
+      await student.page.evaluate(() => {
+        navigator.mediaDevices.getUserMedia = window.__realMedia;
+        window.__readAudioSamples =
+          AnalyserNode.prototype.getByteTimeDomainData;
+        AnalyserNode.prototype.getByteTimeDomainData = function (samples) {
+          samples.fill(128);
+        };
+      });
+      await student.page
+        .getByRole("button", { name: "Check microphone", exact: true })
+        .click();
+      await expect(
+        student.page.getByText(/Microphone allowed — no sound detected/),
+      ).toBeVisible({ timeout: 15000 });
+      await expect(begin).toBeDisabled();
+      await student.page.evaluate(() => {
+        AnalyserNode.prototype.getByteTimeDomainData =
+          window.__readAudioSamples;
+      });
+      console.log(
+        JSON.stringify({
+          stage:
+            "preview exam requires microphone as well as camera; denied microphone and silent input block entry",
+          passed: true,
+        }),
+      );
+    }
     await student.page
       .getByRole("button", {
-        name: allChecks ? "Run all checks" : "Check camera",
+        name: "Run all checks",
         exact: true,
       })
       .click();
@@ -226,14 +291,13 @@ export async function runMediaChecks({
         exact: true,
       }),
     ).toBeVisible();
-    if (allChecks)
-      await expect(
-        student.page.getByRole("button", {
-          name: "Run all checks",
-          exact: true,
-        }),
-      ).toBeEnabled({ timeout: 15000 });
-    await student.page.getByRole("checkbox").check();
+    await expect(
+      student.page.getByRole("button", {
+        name: "Run all checks",
+        exact: true,
+      }),
+    ).toBeEnabled({ timeout: 15000 });
+    await completeExamEnvironment(student.page);
     await student.page
       .getByRole("button", { name: "Begin exam", exact: true })
       .click();
@@ -374,6 +438,42 @@ export async function runMediaChecks({
         { timeout: 45000 },
       )
       .toBeGreaterThan(0);
+    // Chrome's simulated device can disconnect after a clip is captured.
+    // Require the visible recovery path and a new saved clip, never bypass it.
+    if (
+      await student.page
+        .getByText("Camera disconnected. Reconnect it and retry.", {
+          exact: true,
+        })
+        .isVisible()
+    ) {
+      await expect(student.page.locator(".answer-fieldset")).toBeDisabled();
+      const previous = (
+        await request(teacher.page, `/api/recordings/${recordedId}`)
+      ).total;
+      await student.page
+        .getByRole("button", { name: "Retry camera", exact: true })
+        .click();
+      await expect(
+        student.page.getByText("Recording", { exact: true }),
+      ).toBeVisible({ timeout: 20000 });
+      await expect(student.page.locator(".answer-fieldset")).toBeEnabled();
+      await expect
+        .poll(
+          async () =>
+            (await request(teacher.page, `/api/recordings/${recordedId}`))
+              .total,
+          { timeout: 45000 },
+        )
+        .toBeGreaterThan(previous);
+      console.log(
+        JSON.stringify({
+          stage:
+            "simulated camera disconnect blocks answers; visible retry resumes recording and saves a new clip",
+          passed: true,
+        }),
+      );
+    }
     await student.page.getByText("Option B", { exact: true }).click();
     await submit();
     await expect

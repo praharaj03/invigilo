@@ -1,5 +1,14 @@
 # Invigilo implementation tasks
 
+## Student pre-exam readiness
+
+- [x] Require working camera and microphone checks for monitored exams, with recording only under the teacher's saved-recording policy.
+- [x] Add actual fullscreen readiness, single-display checks and an explicit background-app checklist before starting the timer.
+- [x] Verify permission failures, display changes, unsupported browsers and the existing live exam/recording flow; document behavior and limits in README.md. Passed 125 units, TypeScript, production build, the isolated production exam/media/UI workflow, README maintenance, formatting and whitespace checks. Tagged accounts, records, uploads and the temporary database were removed.
+- [ ] Commit and push the verified pre-exam checks to `origin/main`; inspect GitHub CI and record its result.
+
+## Original implementation
+
 - [x] Inspect workspace and select Next.js, Clerk, MongoDB, private Vercel Blob.
 - [x] Build responsive landing page and tutorial/help center.
 - [x] Build authenticated teacher/student onboarding and dashboards.
